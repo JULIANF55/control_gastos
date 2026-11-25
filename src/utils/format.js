@@ -1,0 +1,57 @@
+/**
+ * Utilidades de formato para Colombia (COP$ sin decimales) y fechas en español.
+ */
+
+const MONTHS_SHORT = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const MONTHS_LONG = [
+  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+  'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+];
+
+/**
+ * Formatea un entero en pesos colombianos sin decimales: COP$1.250.000
+ */
+export function formatCOP(value, { signed = false } = {}) {
+  const num = Math.round(Number(value) || 0);
+  const absFormatted = Math.abs(num)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+  if (num < 0) return `-COP$${absFormatted}`;
+  if (signed && num > 0) return `+COP$${absFormatted}`;
+  return `COP$${absFormatted}`;
+}
+
+export function getMonthShortLabel(year, monthIndex) {
+  return `${MONTHS_SHORT[monthIndex]} ${year}`;
+}
+
+export function getMonthLongLabel(year, monthIndex) {
+  const name = MONTHS_LONG[monthIndex];
+  return `${name.charAt(0).toUpperCase() + name.slice(1)} de ${year}`;
+}
+
+export function shiftMonth(year, monthIndex, delta) {
+  const d = new Date(year, monthIndex + delta, 1);
+  return { year: d.getFullYear(), month: d.getMonth() };
+}
+
+/**
+ * Ajusta días 29-31 al último día real del mes (ej: 31 -> 28/29 en febrero, 30 en abril).
+ */
+export function clampDayToMonth(year, monthIndex, day) {
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  return Math.min(Math.max(1, Number(day) || 1), daysInMonth);
+}
+
+export function getDaysInMonth(year, monthIndex) {
+  return new Date(year, monthIndex + 1, 0).getDate();
+}
+
+/**
+ * Devuelve el día de la semana empezando en Lunes = 0 ... Domingo = 6.
+ */
+export function getFirstWeekdayMonday(year, monthIndex) {
+  const jsDay = new Date(year, monthIndex, 1).getDay();
+  return (jsDay + 6) % 7;
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">JFinanzas</string>
+    <string name="title_activity_main">JFinanzas</string>
+    <string name="package_name">com.julifor3d.jfinanzas</string>
+    <string name="custom_url_scheme">com.julifor3d.jfinanzas</string>
+</resources>

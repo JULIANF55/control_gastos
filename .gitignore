@@ -1,0 +1,36 @@
+# Dependencias y compilaciones
+node_modules/
+dist/
+releases/
+*.apk
+*.aab
+
+# Claves, contraseñas y firmas (NUNCA subir a Git)
+*.keystore
+*.jks
+*.key
+*.pem
+*.p12
+keystore.properties
+android/keystore.properties
+.env
+.env.*
+local.properties
+android/local.properties
+
+# Android / Gradle build
+android/app/build/
+android/build/
+android/.gradle/
+android/capacitor-cordova-android-plugins/build/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/res/xml/config.xml
+
+# Sistema e IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+npm-debug.log*

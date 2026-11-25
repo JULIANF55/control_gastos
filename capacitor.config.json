@@ -1,0 +1,16 @@
+{
+  "appId": "com.julifor3d.jfinanzas",
+  "appName": "JFinanzas",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#FAF3E8",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "DARK",
+      "backgroundColor": "#FAF3E8"
+    }
+  }
+}
