@@ -9,6 +9,7 @@ import {
   getFirstWeekdayMonday,
   clampDayToMonth,
 } from '../utils/format.js';
+import { getCategories, getPlannedItems, getTransactionsByMonth } from '../db/database.js';
 import { showToast } from '../components/toast.js';
 
 const now = new Date();
@@ -17,97 +18,6 @@ const viewState = {
   month: now.getMonth(),
   subTab: 'movimientos', // 'calendario' | 'movimientos' | 'presupuesto'
 };
-
-// Datos visuales de demostración para Etapa 1 (en Etapa 2 y 3 vienen 100% de SQLite)
-const DEMO_BUDGET = [
-  { name: 'Alquiler', icon: 'home', color: 'var(--cat-rent)', planned: 700000, spent: 700000, day: 3 },
-  { name: 'Alimentación', icon: 'utensils', color: 'var(--cat-food)', planned: 550000, spent: 310000, day: 15 },
-  { name: 'Transporte (moto)', icon: 'bike', color: 'var(--cat-transport)', planned: 260000, spent: 185000, day: null },
-  { name: 'Servicios', icon: 'zap', color: 'var(--cat-services)', planned: 220000, spent: 0, day: 25 },
-  { name: 'Suscripciones', icon: 'tv', color: 'var(--cat-subs)', planned: 120000, spent: 85000, day: 18 },
-];
-
-const DEMO_SALARY = 3000000;
-
-function getDemoTimelineItems(year, month) {
-  const today = new Date();
-  const isCurrentMonth = today.getFullYear() === year && today.getMonth() === month;
-  const todayDay = today.getDate();
-
-  const rentDay = clampDayToMonth(year, month, 3);
-  const gasMotoDay = clampDayToMonth(year, month, 12);
-  const subsDay = clampDayToMonth(year, month, 18);
-  const servicesDay = clampDayToMonth(year, month, isCurrentMonth ? todayDay : 25);
-  const salaryDay = clampDayToMonth(year, month, 30);
-
-  return [
-    {
-      id: 'rent',
-      kind: 'registered',
-      type: 'expense',
-      day: rentDay,
-      title: 'Alquiler',
-      account: 'Bancolombia',
-      detail: 'Bancolombia · Pagado',
-      amount: -700000,
-      icon: 'home',
-      color: 'var(--cat-rent)',
-      overdue: false,
-    },
-    {
-      id: 'moto-gas',
-      kind: 'registered',
-      type: 'expense',
-      day: gasMotoDay,
-      title: 'Gasolina moto',
-      account: 'Efectivo',
-      detail: 'Efectivo · Gasto registrado',
-      amount: -45000,
-      icon: 'bike',
-      color: 'var(--cat-transport)',
-      overdue: false,
-    },
-    {
-      id: 'subs-tc',
-      kind: 'registered',
-      type: 'expense',
-      day: subsDay,
-      title: 'Gemini Pro & Claro',
-      account: 'Tarjeta Banco de Bogotá',
-      detail: 'Gasto con tarjeta · Aumenta deuda',
-      amount: -85000,
-      icon: 'tv',
-      color: 'var(--cat-subs)',
-      overdue: false,
-    },
-    {
-      id: 'services-pending',
-      kind: 'pending_expense',
-      type: 'expense',
-      day: servicesDay,
-      title: 'Servicios · Gas y energía',
-      account: 'Planeado',
-      detail: isCurrentMonth && servicesDay <= todayDay ? 'Vence hoy · Sin marcar' : 'Pago planeado pendiente',
-      amount: -220000,
-      icon: 'zap',
-      color: 'var(--cat-services)',
-      overdue: isCurrentMonth && servicesDay <= todayDay,
-    },
-    {
-      id: 'salary-pending',
-      kind: 'pending_income',
-      type: 'income',
-      day: salaryDay,
-      title: 'Salario mensual',
-      account: 'Planeado',
-      detail: 'Pendiente · Día de pago',
-      amount: DEMO_SALARY,
-      icon: 'banknote',
-      color: 'var(--cat-income)',
-      overdue: false,
-    },
-  ];
-}
 
 function renderTopHeader() {
   const prev = shiftMonth(viewState.year, viewState.month, -1);
@@ -145,8 +55,99 @@ function renderTopHeader() {
   `;
 }
 
+function buildMonthData(year, monthIndex, plannedItems, transactions, categories) {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+  const periodKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  const paidPlannedIds = new Set(
+    transactions
+      .filter((t) => t.planned_item_id && t.planned_period === periodKey)
+      .map((t) => t.planned_item_id)
+  );
+
+  const today = new Date();
+  const isCurrentMonth = today.getFullYear() === year && today.getMonth() === monthIndex;
+  const isPastMonth = year < today.getFullYear() || (year === today.getFullYear() && monthIndex < today.getMonth());
+  const todayDay = today.getDate();
+
+  const datedItems = [];
+  const undatedPlanned = [];
+
+  // 1. Movimientos reales del mes (solo personales en esta vista; negocio va en Julifor3D)
+  for (const tx of transactions) {
+    if (tx.is_business) continue;
+    const cat = catMap.get(tx.category_id) || { name: 'Movimiento', color: '#64748B', icon: 'wallet' };
+    const day = Number(String(tx.date || '').split('-')[2]) || 1;
+    datedItems.push({
+      id: tx.id,
+      kind: 'registered',
+      type: tx.type,
+      day,
+      title: tx.note || cat.name,
+      detail: tx.type === 'transfer' ? 'Transferencia' : 'Movimiento registrado',
+      amount: tx.type === 'income' ? Math.abs(tx.amount) : -Math.abs(tx.amount),
+      icon: cat.icon,
+      color: cat.color,
+      overdue: false,
+    });
+  }
+
+  // 2. Ítems planeados pendientes (no alteran saldo hasta marcarse pagados/recibidos)
+  for (const item of plannedItems) {
+    if (paidPlannedIds.has(item.id)) continue;
+    const cat = catMap.get(item.category_id) || { name: item.name, color: '#64748B', icon: 'wallet' };
+
+    if (item.pay_day !== null && item.pay_day !== undefined && item.pay_day !== '') {
+      const clampedDay = clampDayToMonth(year, monthIndex, Number(item.pay_day));
+      const isExpense = item.type === 'expense';
+      const isDueOrOverdue =
+        isExpense && (isPastMonth || (isCurrentMonth && clampedDay <= todayDay));
+      const isDueToday = isCurrentMonth && clampedDay === todayDay;
+
+      datedItems.push({
+        id: item.id,
+        kind: item.type === 'income' ? 'pending_income' : 'pending_expense',
+        type: item.type,
+        day: clampedDay,
+        title: item.name,
+        detail:
+          item.type === 'income'
+            ? isDueToday
+              ? 'Día de pago · Pendiente por recibir'
+              : 'Planeado · Ingreso pendiente'
+            : isDueToday
+              ? 'Vence hoy · Sin marcar'
+              : isDueOrOverdue
+                ? 'Vencido · Sin marcar'
+                : 'Pago planeado pendiente',
+        amount: item.type === 'income' ? Math.abs(item.amount) : -Math.abs(item.amount),
+        icon: cat.icon,
+        color: cat.color,
+        overdue: isDueOrOverdue,
+      });
+    } else {
+      undatedPlanned.push({
+        id: item.id,
+        kind: item.type === 'income' ? 'pending_income' : 'pending_expense',
+        type: item.type,
+        day: null,
+        title: item.name,
+        detail:
+          item.frequency === 'weekly' && item.weekly_base
+            ? `Planeado (${formatCOP(item.weekly_base)}/sem × 4,33) · Sin fecha fija`
+            : 'Planeado mensual · Sin fecha fija',
+        amount: item.type === 'income' ? Math.abs(item.amount) : -Math.abs(item.amount),
+        icon: cat.icon,
+        color: cat.color,
+        overdue: false,
+      });
+    }
+  }
+
+  return { datedItems, undatedPlanned, catMap };
+}
+
 function renderItemCard(item, monthIndex) {
-  const dateLabel = formatDayMonth(monthIndex, item.day);
+  const dateSuffix = item.day ? ` · ${formatDayMonth(monthIndex, item.day)}` : '';
   const isAlert = item.kind === 'pending_expense' && item.overdue;
   const isPendingIncome = item.kind === 'pending_income';
   const itemClass = isAlert ? 'tx-item tx-item--alert' : isPendingIncome ? 'tx-item tx-item--pending-income' : 'tx-item';
@@ -160,16 +161,16 @@ function renderItemCard(item, monthIndex) {
 
   let actionBtnHtml = '';
   if (item.kind === 'pending_expense') {
-    actionBtnHtml = `<button class="btn ${isAlert ? 'btn--danger' : 'btn--soft'} btn--sm" data-action="demo-paid">Marcar como pagado</button>`;
+    actionBtnHtml = `<button class="btn ${isAlert ? 'btn--danger' : 'btn--soft'} btn--sm" data-action="mark-paid">Marcar como pagado</button>`;
   } else if (item.kind === 'pending_income') {
-    actionBtnHtml = `<button class="btn btn--income btn--sm" data-action="demo-salary">Marcar como recibido</button>`;
+    actionBtnHtml = `<button class="btn btn--income btn--sm" data-action="mark-received">Marcar como recibido</button>`;
   }
 
   return `
     <div class="${itemClass}">
       <div class="tx-icon" style="background: ${item.color};">${icon(item.icon, { size: 20 })}</div>
       <div class="tx-body">
-        <div class="tx-title">${item.title} · ${dateLabel}</div>
+        <div class="tx-title">${item.title}${dateSuffix}</div>
         <div class="tx-sub ${isAlert ? 'tx-sub--danger' : ''}">${item.detail}</div>
       </div>
       <div class="tx-right">
@@ -181,11 +182,14 @@ function renderItemCard(item, monthIndex) {
 }
 
 function renderGroupedByDay(items, year, monthIndex) {
+  if (items.length === 0) {
+    return `<div class="card card--subtle" style="text-align:center;color:var(--text-secondary);font-size:0.86rem;">No hay pagos con fecha fija ni movimientos registrados en este mes todavía.</div>`;
+  }
+
   const today = new Date();
   const isCurrentMonth = today.getFullYear() === year && today.getMonth() === monthIndex;
   const todayDay = today.getDate();
 
-  // Ordenar por fecha ascendente dentro del mes y agrupar por día
   const sorted = [...items].sort((a, b) => a.day - b.day);
   const groups = new Map();
   for (const item of sorted) {
@@ -202,7 +206,7 @@ function renderGroupedByDay(items, year, monthIndex) {
 
       let badgeHtml = '';
       if (hasOverdue) {
-        badgeHtml = `<span class="day-group__badge day-group__badge--danger">Vence hoy</span>`;
+        badgeHtml = `<span class="day-group__badge day-group__badge--danger">${isToday ? 'Vence hoy' : 'Vencido'}</span>`;
       } else if (isToday) {
         badgeHtml = `<span class="day-group__badge day-group__badge--accent">Hoy</span>`;
       } else if (hasPending) {
@@ -224,41 +228,52 @@ function renderGroupedByDay(items, year, monthIndex) {
     .join('');
 }
 
-function renderMovimientosSubTab() {
-  const timeline = getDemoTimelineItems(viewState.year, viewState.month);
-  const groupedHtml = renderGroupedByDay(timeline, viewState.year, viewState.month);
+function renderMovimientosSubTab(monthData) {
+  const { datedItems, undatedPlanned } = monthData;
+  const groupedHtml = renderGroupedByDay(datedItems, viewState.year, viewState.month);
+
+  const undatedHtml =
+    undatedPlanned.length > 0
+      ? `
+      <div class="section-header">
+        <h2 class="section-title">Planeados sin fecha fija</h2>
+        <span class="section-meta">${undatedPlanned.length} ítems</span>
+      </div>
+      <div class="tx-list">
+        ${undatedPlanned.map((it) => renderItemCard(it, viewState.month)).join('')}
+      </div>
+    `
+      : '';
 
   return `
-    <div class="stage-pill">${icon('sparkles', { size: 13 })} Etapa 1 · Agrupados por día y ordenados por fecha</div>
-
     <div class="quick-actions">
-      <button class="btn btn--expense" data-action="demo-expense">
+      <button class="btn btn--expense" data-action="add-expense">
         ${icon('minus', { size: 18 })} + Gasto
       </button>
-      <button class="btn btn--income" data-action="demo-income">
+      <button class="btn btn--income" data-action="add-income">
         ${icon('plus', { size: 18 })} + Ingreso
       </button>
     </div>
 
     <div class="section-header">
       <h2 class="section-title">Movimientos y pendientes · ${getMonthShortLabel(viewState.year, viewState.month)}</h2>
-      <span class="section-meta">${timeline.length} ítems</span>
+      <span class="section-meta">${datedItems.length} con fecha</span>
     </div>
 
     ${groupedHtml}
+    ${undatedHtml}
   `;
 }
 
-function renderCalendarioSubTab() {
+function renderCalendarioSubTab(monthData) {
   const daysCount = getDaysInMonth(viewState.year, viewState.month);
   const startOffset = getFirstWeekdayMonday(viewState.year, viewState.month);
   const today = new Date();
   const isCurrentMonth = today.getFullYear() === viewState.year && today.getMonth() === viewState.month;
   const todayDay = today.getDate();
 
-  const timeline = getDemoTimelineItems(viewState.year, viewState.month);
   const eventsByDay = {};
-  for (const item of timeline) {
+  for (const item of monthData.datedItems) {
     if (!eventsByDay[item.day]) eventsByDay[item.day] = [];
     eventsByDay[item.day].push(item);
   }
@@ -274,6 +289,7 @@ function renderCalendarioSubTab() {
     const isToday = isCurrentMonth && d === todayDay;
 
     const iconsHtml = items
+      .slice(0, 4)
       .map(
         (it) =>
           `<span class="cal-dot-icon ${it.overdue ? 'cal-dot-icon--danger' : ''}" style="background:${it.color};">${icon(it.icon, { size: 11, strokeWidth: 2.3 })}</span>`
@@ -297,28 +313,56 @@ function renderCalendarioSubTab() {
     </div>
 
     <div class="card card--subtle" style="font-size:0.82rem;color:var(--text-secondary);">
-      <strong>Toca cualquier día</strong> para consultar lo planeado y agregar un gasto o ingreso en esa fecha (activo completo en Etapa 3). Los días en rojo indican pagos de hoy o vencidos sin marcar.
+      <strong>Toca cualquier día</strong> para ver los ítems configurados en esa fecha. El registro rápido desde el calendario se habilita en la Etapa 3.
     </div>
   `;
 }
 
-function renderPresupuestoSubTab() {
-  const totalPlanned = DEMO_BUDGET.reduce((acc, c) => acc + c.planned, 0);
-  const totalSpent = DEMO_BUDGET.reduce((acc, c) => acc + c.spent, 0);
-  const plannedSavings = Math.max(0, DEMO_SALARY - totalPlanned);
-  const savingsPct = Math.round((plannedSavings / DEMO_SALARY) * 100);
+function renderPresupuestoSubTab(plannedItems, transactions, categories) {
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+
+  const plannedIncome = plannedItems
+    .filter((p) => p.type === 'income')
+    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
+  // Agrupar gastos planeados y reales por categoría (solo personal, sin is_business)
+  const byCategory = new Map();
+  for (const p of plannedItems) {
+    if (p.type !== 'expense') continue;
+    const cat = catMap.get(p.category_id) || { id: p.category_id, name: p.name, color: '#64748B', icon: 'wallet' };
+    if (!byCategory.has(cat.id)) {
+      byCategory.set(cat.id, { name: cat.name, color: cat.color, icon: cat.icon, planned: 0, spent: 0 });
+    }
+    byCategory.get(cat.id).planned += Number(p.amount) || 0;
+  }
+
+  for (const tx of transactions) {
+    if (tx.is_business || tx.type !== 'expense') continue;
+    const cat = catMap.get(tx.category_id) || { id: 'other_expense', name: 'Otros gastos', color: '#64748B', icon: 'wallet' };
+    if (!byCategory.has(cat.id)) {
+      byCategory.set(cat.id, { name: cat.name, color: cat.color, icon: cat.icon, planned: 0, spent: 0 });
+    }
+    byCategory.get(cat.id).spent += Math.abs(Number(tx.amount) || 0);
+  }
+
+  const budgetRows = Array.from(byCategory.values()).filter((r) => r.planned > 0 || r.spent > 0);
+  const totalPlanned = budgetRows.reduce((s, r) => s + r.planned, 0);
+  const totalSpent = budgetRows.reduce((s, r) => s + r.spent, 0);
+  const plannedSavings = Math.max(0, plannedIncome - totalPlanned);
+  const base = Math.max(1, plannedIncome || totalPlanned || 1);
+  const savingsPct = plannedIncome > 0 ? Math.max(0, Math.round((plannedSavings / plannedIncome) * 100)) : 0;
 
   const radius = 80;
   const C = 2 * Math.PI * radius;
   const segments = [
-    ...DEMO_BUDGET.map((c) => ({ ...c, value: c.planned })),
-    { name: 'Ahorro', icon: 'sparkles', color: 'var(--cat-income)', value: plannedSavings },
+    ...budgetRows.filter((r) => r.planned > 0).map((r) => ({ name: r.name, icon: r.icon, color: r.color, value: r.planned })),
+    ...(plannedSavings > 0 ? [{ name: 'Ahorro', icon: 'sparkles', color: '#2E8B57', value: plannedSavings }] : []),
   ];
 
   let offset = 0;
   const circlesHtml = segments
     .map((seg) => {
-      const frac = seg.value / DEMO_SALARY;
+      const frac = seg.value / base;
       const segLen = Math.max(0, frac * C - 3);
       const circle = `<circle cx="102" cy="102" r="${radius}" fill="none" stroke="${seg.color}" stroke-width="18" stroke-dasharray="${segLen} ${C}" stroke-dashoffset="${-offset}" stroke-linecap="butt" />`;
       offset += frac * C;
@@ -329,7 +373,7 @@ function renderPresupuestoSubTab() {
   let midAngleAcc = -Math.PI / 2;
   const orbitHtml = segments
     .map((seg) => {
-      const frac = seg.value / DEMO_SALARY;
+      const frac = seg.value / base;
       const midAngle = midAngleAcc + frac * Math.PI;
       midAngleAcc += frac * 2 * Math.PI;
       const orbitR = 112;
@@ -339,25 +383,30 @@ function renderPresupuestoSubTab() {
     })
     .join('');
 
-  const rowsHtml = DEMO_BUDGET.map((c) => {
-    const pct = Math.min(100, Math.round((c.spent / c.planned) * 100));
-    return `
-      <div class="progress-row">
-        <div class="progress-row__top">
-          <span class="progress-row__name">
-            <span class="cat-chip" style="background:${c.color};">${icon(c.icon, { size: 14 })}</span>
-            ${c.name}
-          </span>
-          <span style="font-variant-numeric:tabular-nums;font-size:0.8rem;">
-            <strong>${formatCOP(c.spent)}</strong> / ${formatCOP(c.planned)}
-          </span>
-        </div>
-        <div class="progress-bar">
-          <div class="progress-bar__fill" style="width:${pct}%;background:${c.color};"></div>
-        </div>
-      </div>
-    `;
-  }).join('');
+  const rowsHtml =
+    budgetRows.length > 0
+      ? budgetRows
+          .map((c) => {
+            const pct = c.planned > 0 ? Math.min(100, Math.round((c.spent / c.planned) * 100)) : 100;
+            return `
+          <div class="progress-row">
+            <div class="progress-row__top">
+              <span class="progress-row__name">
+                <span class="cat-chip" style="background:${c.color};">${icon(c.icon, { size: 14 })}</span>
+                ${c.name}
+              </span>
+              <span style="font-variant-numeric:tabular-nums;font-size:0.8rem;">
+                <strong>${formatCOP(c.spent)}</strong> / ${formatCOP(c.planned)}
+              </span>
+            </div>
+            <div class="progress-bar">
+              <div class="progress-bar__fill" style="width:${pct}%;background:${c.color};"></div>
+            </div>
+          </div>
+        `;
+          })
+          .join('')
+      : `<div style="font-size:0.84rem;color:var(--text-secondary);">Aún no tienes gastos planeados configurados.</div>`;
 
   return `
     <div class="card">
@@ -386,7 +435,7 @@ function renderPresupuestoSubTab() {
       </div>
 
       <div style="font-size:0.8rem;color:var(--text-secondary);text-align:center;">
-        Proyección fin de mes: <strong>${formatCOP(DEMO_SALARY - totalPlanned)}</strong> libres (sin mezclar Julifor3D)
+        Proyección fin de mes: <strong>${formatCOP(plannedIncome - Math.max(totalPlanned, totalSpent))}</strong> libres (sin mezclar Julifor3D)
       </div>
     </div>
 
@@ -400,13 +449,21 @@ function renderPresupuestoSubTab() {
   `;
 }
 
-export function renderMovimientosView(container, { openSettings, openDayPreview }) {
+export async function renderMovimientosView(container, { openSettings, openDayPreview }) {
+  const [plannedItems, transactions, categories] = await Promise.all([
+    getPlannedItems(),
+    getTransactionsByMonth(viewState.year, viewState.month),
+    getCategories(),
+  ]);
+
+  const monthData = buildMonthData(viewState.year, viewState.month, plannedItems, transactions, categories);
+
   const bodyHtml =
     viewState.subTab === 'calendario'
-      ? renderCalendarioSubTab()
+      ? renderCalendarioSubTab(monthData)
       : viewState.subTab === 'presupuesto'
-        ? renderPresupuestoSubTab()
-        : renderMovimientosSubTab();
+        ? renderPresupuestoSubTab(plannedItems, transactions, categories)
+        : renderMovimientosSubTab(monthData);
 
   container.innerHTML = `<section class="screen">${renderTopHeader()}${bodyHtml}</section>`;
 
@@ -431,27 +488,28 @@ export function renderMovimientosView(container, { openSettings, openDayPreview 
     });
   });
 
-  container.querySelector('[data-action="demo-expense"]')?.addEventListener('click', () => {
-    showToast('Registro de gastos reales disponible en la Etapa 3');
+  container.querySelector('[data-action="add-expense"]')?.addEventListener('click', () => {
+    showToast('Registro de gastos reales se activa en la Etapa 3');
   });
-  container.querySelector('[data-action="demo-income"]')?.addEventListener('click', () => {
-    showToast('Registro de ingresos reales disponible en la Etapa 3');
+  container.querySelector('[data-action="add-income"]')?.addEventListener('click', () => {
+    showToast('Registro de ingresos reales se activa en la Etapa 3');
   });
-  container.querySelectorAll('[data-action="demo-paid"]').forEach((btn) => {
+  container.querySelectorAll('[data-action="mark-paid"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      showToast('En Etapa 3 esto registrará el pago, descontará la cuenta y quitará el rojo');
+      showToast('Marcar como pagado y descontar de cuenta real se activa en la Etapa 3');
     });
   });
-  container.querySelectorAll('[data-action="demo-salary"]').forEach((btn) => {
+  container.querySelectorAll('[data-action="mark-received"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      showToast('En Etapa 3 sumará el salario a tu cuenta elegida sin duplicar');
+      showToast('Marcar salario como recibido en tu cuenta elegida se activa en la Etapa 3');
     });
   });
 
   container.querySelectorAll('[data-cal-day]').forEach((dayBtn) => {
     dayBtn.addEventListener('click', () => {
       const day = Number(dayBtn.dataset.calDay);
-      openDayPreview({ year: viewState.year, month: viewState.month, day });
+      const dayItems = monthData.datedItems.filter((it) => it.day === day);
+      openDayPreview({ year: viewState.year, month: viewState.month, day, items: dayItems });
     });
   });
 }

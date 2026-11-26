@@ -1,12 +1,15 @@
 import './styles/tokens.css';
 import './styles/main.css';
+import './styles/onboarding.css';
 
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
+import { initDatabase, isOnboardingCompleted } from './db/database.js';
 import { initTheme } from './state/theme.js';
 import { loadCustomLogosManifest } from './utils/logos.js';
 import { icon } from './utils/icons.js';
-import { getMonthLongLabel } from './utils/format.js';
+import { formatCOP, getMonthLongLabel } from './utils/format.js';
+import { mountOnboarding } from './views/onboarding.js';
 import { renderMovimientosView } from './views/movimientos.js';
 import { renderPatrimonioView } from './views/patrimonio.js';
 import { renderMetasView } from './views/metas.js';
@@ -26,6 +29,7 @@ const TABS = [
 // Pantalla de inicio por defecto: Movimientos (centro)
 let activeTab = 'movimientos';
 let closeCurrentOverlay = null;
+let inOnboarding = false;
 
 const viewContainer = document.getElementById('view-container');
 const bottomNav = document.getElementById('bottom-nav');
@@ -36,10 +40,13 @@ function openSettings() {
     onClose: () => {
       closeCurrentOverlay = null;
     },
+    onDataWiped: () => {
+      startOnboardingFlow();
+    },
   });
 }
 
-function openDayPreview({ year, month, day }) {
+function openDayPreview({ year, month, day, items = [] }) {
   overlayRoot.classList.add('is-open');
   overlayRoot.setAttribute('aria-hidden', 'false');
 
@@ -51,6 +58,26 @@ function openDayPreview({ year, month, day }) {
   };
   closeCurrentOverlay = close;
 
+  const listHtml =
+    items.length > 0
+      ? `<div class="tx-list" style="margin-bottom:14px;">${items
+          .map(
+            (it) => `
+          <div class="tx-item ${it.overdue ? 'tx-item--alert' : ''}">
+            <div class="tx-icon" style="background:${it.color};">${icon(it.icon, { size: 18 })}</div>
+            <div class="tx-body">
+              <div class="tx-title">${it.title}</div>
+              <div class="tx-sub">${it.detail}</div>
+            </div>
+            <div class="tx-right">
+              <span class="tx-amount">${formatCOP(it.amount, { signed: it.type === 'income' })}</span>
+            </div>
+          </div>
+        `
+          )
+          .join('')}</div>`
+      : `<p style="font-size:0.86rem;color:var(--text-secondary);margin:0 0 14px;">No hay ítems programados para este día todavía.</p>`;
+
   overlayRoot.innerHTML = `
     <div class="sheet-backdrop" data-close-backdrop>
       <div class="sheet">
@@ -58,9 +85,7 @@ function openDayPreview({ year, month, day }) {
           <h2 class="sheet-title">${day} de ${getMonthLongLabel(year, month).toLowerCase()}</h2>
           <button class="icon-btn" data-close-sheet aria-label="Cerrar">${icon('x', { size: 18 })}</button>
         </div>
-        <p style="font-size:0.86rem;color:var(--text-secondary);margin:0 0 14px;">
-          Aquí verás los pagos planeados y movimientos de este día, y podrás registrar directamente un gasto o ingreso en esta fecha (Etapa 3).
-        </p>
+        ${listHtml}
         <div class="quick-actions" style="margin-bottom:0;">
           <button class="btn btn--expense" data-day-add="gasto">${icon('minus', { size: 16 })} + Gasto</button>
           <button class="btn btn--income" data-day-add="ingreso">${icon('plus', { size: 16 })} + Ingreso</button>
@@ -82,6 +107,7 @@ function openDayPreview({ year, month, day }) {
 }
 
 function renderBottomNav() {
+  bottomNav.style.display = 'grid';
   bottomNav.innerHTML = TABS.map(
     (tab) => `
     <button
@@ -107,14 +133,14 @@ function renderBottomNav() {
   });
 }
 
-function renderActiveView() {
+async function renderActiveView() {
   const ctx = { openSettings, openDayPreview };
   switch (activeTab) {
     case 'patrimonio':
-      renderPatrimonioView(viewContainer, ctx);
+      await renderPatrimonioView(viewContainer, ctx);
       break;
     case 'metas':
-      renderMetasView(viewContainer, ctx);
+      await renderMetasView(viewContainer, ctx);
       break;
     case 'julifor3d':
       renderJulifor3DView(viewContainer, ctx);
@@ -124,15 +150,37 @@ function renderActiveView() {
       break;
     case 'movimientos':
     default:
-      renderMovimientosView(viewContainer, ctx);
+      await renderMovimientosView(viewContainer, ctx);
       break;
   }
 }
 
+function startOnboardingFlow() {
+  inOnboarding = true;
+  bottomNav.style.display = 'none';
+  mountOnboarding(viewContainer, {
+    onCompleted: async () => {
+      inOnboarding = false;
+      activeTab = 'movimientos';
+      renderBottomNav();
+      await renderActiveView();
+      viewContainer.scrollTop = 0;
+    },
+  });
+}
+
 async function bootstrap() {
+  await initDatabase();
   await Promise.all([initTheme(), loadCustomLogosManifest()]);
-  renderBottomNav();
-  renderActiveView();
+
+  const completed = await isOnboardingCompleted();
+  if (!completed) {
+    startOnboardingFlow();
+  } else {
+    inOnboarding = false;
+    renderBottomNav();
+    await renderActiveView();
+  }
 
   // Botón atrás físico / gesto en Android (Xiaomi)
   if (Capacitor.isNativePlatform()) {
@@ -141,7 +189,14 @@ async function bootstrap() {
         closeCurrentOverlay();
         return;
       }
-      if (activeTab !== 'movimientos') {
+      if (inOnboarding) {
+        const backBtn = viewContainer.querySelector('[data-ob-back]');
+        if (backBtn && !backBtn.classList.contains('ob-back-btn--hidden')) {
+          backBtn.click();
+          return;
+        }
+      }
+      if (!inOnboarding && activeTab !== 'movimientos') {
         activeTab = 'movimientos';
         renderBottomNav();
         renderActiveView();

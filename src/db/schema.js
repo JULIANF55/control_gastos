@@ -1,0 +1,132 @@
+/**
+ * Esquema SQLite versionado de JFinanzas.
+ * Las migraciones corren de forma incremental para que ninguna actualización
+ * de APK borre los datos del usuario.
+ */
+
+export const DEFAULT_CATEGORIES = [
+  { id: 'salary', name: 'Salario', type: 'income', color: '#2E8B57', icon: 'banknote', is_default: 1, sort_order: 1 },
+  { id: 'other_income', name: 'Otros ingresos', type: 'income', color: '#24824E', icon: 'trending', is_default: 1, sort_order: 2 },
+  { id: 'rent', name: 'Alquiler', type: 'expense', color: '#9B6B1E', icon: 'home', is_default: 1, sort_order: 3 },
+  { id: 'subs', name: 'Suscripciones', type: 'expense', color: '#7B4FD4', icon: 'tv', is_default: 1, sort_order: 4 },
+  { id: 'transport', name: 'Transporte (moto)', type: 'expense', color: '#2B60C9', icon: 'bike', is_default: 1, sort_order: 5 },
+  { id: 'food', name: 'Alimentación', type: 'expense', color: '#DC6A26', icon: 'utensils', is_default: 1, sort_order: 6 },
+  { id: 'services', name: 'Servicios', type: 'expense', color: '#12919B', icon: 'zap', is_default: 1, sort_order: 7 },
+  { id: 'other_expense', name: 'Otros gastos', type: 'expense', color: '#64748B', icon: 'wallet', is_default: 1, sort_order: 8 },
+  { id: 'j3d_sale', name: 'Venta 3D', type: 'income', color: '#1864EB', icon: 'box', is_default: 1, sort_order: 9 },
+  { id: 'j3d_filament', name: 'Filamento', type: 'expense', color: '#7B4FD4', icon: 'layers', is_default: 1, sort_order: 10 },
+  { id: 'j3d_supplies', name: 'Insumos 3D', type: 'expense', color: '#0D8088', icon: 'wrench', is_default: 1, sort_order: 11 },
+];
+
+export const MIGRATIONS = [
+  {
+    version: 1,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        applied_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+      );`,
+      `CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        balance INTEGER NOT NULL DEFAULT 0,
+        color TEXT,
+        gradient TEXT,
+        tag TEXT,
+        credit_limit INTEGER DEFAULT 0,
+        cut_day INTEGER,
+        pay_day INTEGER,
+        cdt_opened INTEGER DEFAULT 0,
+        cdt_term_months INTEGER,
+        cdt_rate REAL,
+        cdt_maturity_date TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER NOT NULL DEFAULT 0
+      );`,
+      `CREATE TABLE IF NOT EXISTS categories (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        color TEXT NOT NULL,
+        icon TEXT NOT NULL,
+        is_default INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER NOT NULL DEFAULT 0
+      );`,
+      `CREATE TABLE IF NOT EXISTS planned_items (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        amount INTEGER NOT NULL DEFAULT 0,
+        frequency TEXT NOT NULL DEFAULT 'monthly',
+        weekly_base INTEGER,
+        pay_day INTEGER,
+        account_id TEXT,
+        subscription_brand TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS transactions (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        category_id TEXT,
+        account_id TEXT NOT NULL,
+        to_account_id TEXT,
+        planned_item_id TEXT,
+        planned_period TEXT,
+        date TEXT NOT NULL,
+        note TEXT,
+        is_business INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_planned_unique
+        ON transactions(planned_item_id, planned_period)
+        WHERE planned_item_id IS NOT NULL AND planned_period IS NOT NULL;`,
+      `CREATE TABLE IF NOT EXISTS goals (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        target_amount INTEGER NOT NULL,
+        saved_amount INTEGER NOT NULL DEFAULT 0,
+        target_date TEXT,
+        image_key TEXT NOT NULL DEFAULT 'ahorro',
+        plan_type TEXT,
+        monthly_contribution INTEGER DEFAULT 0,
+        created_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS print_quotes (
+        id TEXT PRIMARY KEY,
+        mode TEXT NOT NULL,
+        total_grams REAL NOT NULL,
+        price_per_kg INTEGER NOT NULL,
+        hours INTEGER NOT NULL DEFAULT 0,
+        minutes INTEGER NOT NULL DEFAULT 0,
+        watts INTEGER NOT NULL DEFAULT 150,
+        kwh_price INTEGER NOT NULL DEFAULT 920,
+        wear_per_hour INTEGER NOT NULL DEFAULT 1200,
+        packaging INTEGER NOT NULL DEFAULT 0,
+        failure_pct REAL NOT NULL DEFAULT 5,
+        profit_pct REAL NOT NULL DEFAULT 45,
+        material_cost INTEGER NOT NULL DEFAULT 0,
+        total_cost INTEGER NOT NULL DEFAULT 0,
+        suggested_price INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS reminders (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        due_date TEXT,
+        km_target INTEGER,
+        note TEXT,
+        completed INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );`,
+    ],
+  },
+];

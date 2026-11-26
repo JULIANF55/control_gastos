@@ -1,8 +1,9 @@
 import { icon } from '../utils/icons.js';
 import { ACCENT_OPTIONS, applyTheme, getSavedAccent, getSavedTheme } from '../state/theme.js';
+import { isUsingNativeSQLite, wipeAllData } from '../db/database.js';
 import { showToast } from '../components/toast.js';
 
-export function openSettingsOverlay(overlayRoot, { onClose }) {
+export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped }) {
   let currentTheme = getSavedTheme();
   let currentAccent = getSavedAccent();
   let wipeStep = 0; // 0 = cerrado, 1 = primera confirmación, 2 = segunda confirmación
@@ -32,7 +33,7 @@ export function openSettingsOverlay(overlayRoot, { onClose }) {
             <h3 style="margin:0;font-size:1.05rem;">¿Borrar todos los datos?</h3>
           </div>
           <p style="font-size:0.86rem;color:var(--text-secondary);margin:0 0 16px;">
-            Esto eliminará salario, gastos planeados, cuentas, metas, movimientos de Julifor3D, recordatorios y volverá a la configuración inicial.
+            Esto eliminará salario, gastos planeados, cuentas, metas, movimientos de Julifor3D, recordatorios y volverá a la configuración inicial de 11 pasos.
           </p>
           <div class="quick-actions" style="margin-bottom:0;">
             <button class="btn btn--soft" data-wipe-cancel>Cancelar</button>
@@ -50,7 +51,7 @@ export function openSettingsOverlay(overlayRoot, { onClose }) {
             <h3 style="margin:0;font-size:1.05rem;">Segunda confirmación</h3>
           </div>
           <p style="font-size:0.86rem;color:var(--text-secondary);margin:0 0 12px;">
-            Esta acción <strong>no se puede deshacer</strong>. Escribe <strong>BORRAR</strong> para confirmar el borrado total.
+            Esta acción <strong>no se puede deshacer</strong>. Escribe <strong>BORRAR</strong> para confirmar el borrado total de la base de datos SQLite.
           </p>
           <input id="wipe-confirm-input" class="input" type="text" placeholder="Escribe BORRAR" autocomplete="off" style="margin-bottom:14px;" />
           <div class="quick-actions" style="margin-bottom:0;">
@@ -100,10 +101,10 @@ export function openSettingsOverlay(overlayRoot, { onClose }) {
           <div class="card">
             <div class="section-header" style="margin-top:0;">
               <h3 class="section-title">Finanzas y moto</h3>
-              <span class="section-meta">Etapas 2–6</span>
+              <span class="section-meta">Etapas 3–6</span>
             </div>
 
-            <button class="settings-row" data-soon="Edición de salario, gastos, cuentas y metas (Etapas 2–4)">
+            <button class="settings-row" data-soon="Edición de salario, gastos, cuentas y metas (Etapas 3–4)">
               <span class="settings-row__left">
                 <span class="settings-row__icon">${icon('wallet', { size: 18 })}</span>
                 <span>
@@ -159,8 +160,8 @@ export function openSettingsOverlay(overlayRoot, { onClose }) {
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v0.1.1 · Etapa 1 (Diseño, navegación y temas)<br />
-            Capacitor 8 · Android API 36 · 100% sin internet
+            JFinanzas v0.2.0 · Etapa 2 (Configuración inicial y SQLite)<br />
+            Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36
           </div>
         </div>
       </div>
@@ -214,13 +215,11 @@ export function openSettingsOverlay(overlayRoot, { onClose }) {
         finalBtn.style.opacity = valid ? '1' : '0.45';
       });
       finalBtn.addEventListener('click', async () => {
-        localStorage.clear();
-        await applyTheme('light', 'blue');
-        currentTheme = 'light';
-        currentAccent = 'blue';
-        wipeStep = 0;
-        render();
-        showToast('Preferencias reiniciadas (en Etapa 2+ también borrará toda la base SQLite)');
+        await wipeAllData();
+        await applyTheme('light', 'blue', { persistDb: true });
+        close();
+        showToast('Todos los datos fueron borrados');
+        onDataWiped?.();
       });
     }
   };

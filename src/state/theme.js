@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { getSetting, setSetting } from '../db/database.js';
 
 const STORAGE_THEME_KEY = 'jfinanzas_theme';
 const STORAGE_ACCENT_KEY = 'jfinanzas_accent';
@@ -22,7 +23,7 @@ export function getSavedAccent() {
   return ACCENT_OPTIONS.some((a) => a.id === saved) ? saved : 'blue';
 }
 
-export async function applyTheme(theme, accent) {
+export async function applyTheme(theme, accent, { persistDb = true } = {}) {
   const safeTheme = theme === 'dark' ? 'dark' : 'light';
   const safeAccent = ACCENT_OPTIONS.some((a) => a.id === accent) ? accent : 'blue';
 
@@ -31,6 +32,15 @@ export async function applyTheme(theme, accent) {
 
   localStorage.setItem(STORAGE_THEME_KEY, safeTheme);
   localStorage.setItem(STORAGE_ACCENT_KEY, safeAccent);
+
+  if (persistDb) {
+    try {
+      await setSetting('theme', safeTheme);
+      await setSetting('accent', safeAccent);
+    } catch {
+      // Si la DB aún no se abre, localStorage conserva la preferencia
+    }
+  }
 
   const bgHex = safeTheme === 'dark' ? '#0B111C' : '#FAF3E8';
   const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -44,11 +54,21 @@ export async function applyTheme(theme, accent) {
         style: safeTheme === 'dark' ? Style.Dark : Style.Light,
       });
     } catch {
-      // Ignorar si StatusBar no está disponible en el entorno actual
+      // Ignorar si StatusBar no está disponible
     }
   }
 }
 
-export function initTheme() {
-  return applyTheme(getSavedTheme(), getSavedAccent());
+export async function initTheme() {
+  let theme = getSavedTheme();
+  let accent = getSavedAccent();
+  try {
+    const dbTheme = await getSetting('theme', null);
+    const dbAccent = await getSetting('accent', null);
+    if (dbTheme === 'light' || dbTheme === 'dark') theme = dbTheme;
+    if (ACCENT_OPTIONS.some((a) => a.id === dbAccent)) accent = dbAccent;
+  } catch {
+    // Usar fallback de localStorage
+  }
+  return applyTheme(theme, accent, { persistDb: false });
 }

@@ -35,6 +35,41 @@ export function formatDayMonth(monthIndex, day) {
   return `${Number(day)} de ${MONTHS_LONG[monthIndex]}`;
 }
 
+export function formatNumberDots(value) {
+  const num = Math.max(0, Math.round(Number(value) || 0));
+  return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+export function parseMoneyInput(raw) {
+  const digits = String(raw || '').replace(/\D+/g, '');
+  if (!digits) return 0;
+  return Math.min(999999999999, parseInt(digits, 10) || 0);
+}
+
+export function formatCompactCOP(value) {
+  const num = Math.round(Number(value) || 0);
+  if (num >= 1000000) {
+    const m = (num / 1000000).toFixed(num % 1000000 === 0 ? 0 : 1).replace('.', ',');
+    return `$${m}M`;
+  }
+  if (num >= 1000) {
+    return `$${Math.round(num / 1000)}k`;
+  }
+  return `$${num}`;
+}
+
+export function addMonthsToDate(months) {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + Math.max(1, Math.ceil(months)));
+  return {
+    year: d.getFullYear(),
+    month: d.getMonth(),
+    iso: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`,
+    label: `${MONTHS_LONG[d.getMonth()]} de ${d.getFullYear()}`,
+  };
+}
+
 export function shiftMonth(year, monthIndex, delta) {
   const d = new Date(year, monthIndex + delta, 1);
   return { year: d.getFullYear(), month: d.getMonth() };
