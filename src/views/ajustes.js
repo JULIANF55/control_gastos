@@ -159,7 +159,7 @@ export function openSettingsOverlay(overlayRoot, { onClose }) {
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v0.1.0 · Etapa 1 (Diseño, navegación y temas)<br />
+            JFinanzas v0.1.1 · Etapa 1 (Diseño, navegación y temas)<br />
             Capacitor 8 · Android API 36 · 100% sin internet
           </div>
         </div>

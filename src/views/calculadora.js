@@ -2,65 +2,78 @@ import { icon } from '../utils/icons.js';
 import { formatCOP } from '../utils/format.js';
 import { showToast } from '../components/toast.js';
 
-const calcState = {
+const STORAGE_CALC_KEY = 'jfinanzas_calc3d_prefs';
+
+const DEFAULT_CALC_STATE = {
   mode: 'single', // 'single' | 'multi'
-  colors: [
-    { grams: 85, pricePerKg: 95000 },
-    { grams: 25, pricePerKg: 105000 },
-  ],
-  purgeGrams: 18,
-  purgePricePerKg: 95000,
+  totalGrams: 85,
+  pricePerKg: 95000,
   hours: 4,
   minutes: 30,
   watts: 150,
   kwhPrice: 920,
   wearPerHour: 1200,
   packaging: 3000,
-  failurePct: 10,
+  failurePctSingle: 5,
+  failurePctMulti: 10,
   profitPct: 45,
 };
 
+function loadCalcState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_CALC_KEY);
+    if (!raw) return { ...DEFAULT_CALC_STATE };
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_CALC_STATE,
+      ...parsed,
+      mode: parsed.mode === 'multi' ? 'multi' : 'single',
+    };
+  } catch {
+    return { ...DEFAULT_CALC_STATE };
+  }
+}
+
+const calcState = loadCalcState();
+
+function persistCalcState() {
+  try {
+    localStorage.setItem(STORAGE_CALC_KEY, JSON.stringify(calcState));
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
+
+function getActiveFailurePct() {
+  return calcState.mode === 'multi'
+    ? Number(calcState.failurePctMulti) || 0
+    : Number(calcState.failurePctSingle) || 0;
+}
+
 function computeTotals() {
-  const activeColors = calcState.mode === 'single' ? [calcState.colors[0]] : calcState.colors;
-  const colorMat = activeColors.reduce((sum, c) => sum + ((Number(c.grams) || 0) * (Number(c.pricePerKg) || 0)) / 1000, 0);
-  const purgeMat =
-    calcState.mode === 'multi'
-      ? ((Number(calcState.purgeGrams) || 0) * (Number(calcState.purgePricePerKg) || 0)) / 1000
-      : 0;
-  const material = colorMat + purgeMat;
+  // Material = gramos totales x precio por kg / 1000 (purga incluida en gramos totales)
+  const material = ((Number(calcState.totalGrams) || 0) * (Number(calcState.pricePerKg) || 0)) / 1000;
 
   const totalHours = (Number(calcState.hours) || 0) + (Number(calcState.minutes) || 0) / 60;
   const energy = ((Number(calcState.watts) || 0) / 1000) * totalHours * (Number(calcState.kwhPrice) || 0);
   const wear = totalHours * (Number(calcState.wearPerHour) || 0);
   const packaging = Number(calcState.packaging) || 0;
 
-  const subtotal = material + energy + wear + packaging;
-  const cost = subtotal * (1 + (Number(calcState.failurePct) || 0) / 100);
+  const failurePct = getActiveFailurePct();
+  const cost = (material + energy + wear + packaging) * (1 + failurePct / 100);
   const suggested = cost * (1 + (Number(calcState.profitPct) || 0) / 100);
 
-  return { material, energy, wear, packaging, cost, suggested };
+  return { material, energy, wear, packaging, failurePct, cost, suggested };
 }
 
 export function renderCalculadoraView(container, { openSettings }) {
+  if (!localStorage.getItem(STORAGE_CALC_KEY)) {
+    Object.assign(calcState, DEFAULT_CALC_STATE);
+  }
   const totals = computeTotals();
-  const visibleColors = calcState.mode === 'single' ? [calcState.colors[0]] : calcState.colors;
-
-  const colorsHtml = visibleColors
-    .map(
-      (c, idx) => `
-      <div class="field-grid">
-        <div class="field">
-          <label>Color ${idx + 1} (gramos)</label>
-          <input class="input" type="number" inputmode="decimal" min="0" data-color-grams="${idx}" value="${c.grams}" />
-        </div>
-        <div class="field">
-          <label>Precio kg (COP$)</label>
-          <input class="input" type="number" inputmode="numeric" min="0" data-color-price="${idx}" value="${c.pricePerKg}" />
-        </div>
-      </div>
-    `
-    )
-    .join('');
+  const isMulti = calcState.mode === 'multi';
+  const activeFailureField = isMulti ? 'failurePctMulti' : 'failurePctSingle';
+  const activeFailureValue = isMulti ? calcState.failurePctMulti : calcState.failurePctSingle;
 
   container.innerHTML = `
     <section class="screen">
@@ -76,17 +89,17 @@ export function renderCalculadoraView(container, { openSettings }) {
       </div>
 
       <div class="segmented segmented--two" role="tablist">
-        <button class="segmented__btn ${calcState.mode === 'single' ? 'is-active' : ''}" data-calc-mode="single">
+        <button class="segmented__btn ${!isMulti ? 'is-active' : ''}" data-calc-mode="single" role="tab">
           Un color
         </button>
-        <button class="segmented__btn ${calcState.mode === 'multi' ? 'is-active' : ''}" data-calc-mode="multi">
+        <button class="segmented__btn ${isMulti ? 'is-active' : ''}" data-calc-mode="multi" role="tab">
           Multicolor
         </button>
       </div>
 
       <div class="calc-result">
         <div class="calc-result__row">
-          <span>Material (con purga)</span>
+          <span>Material (gramos totales × kg / 1000)</span>
           <strong id="calc-out-material">${formatCOP(totals.material)}</strong>
         </div>
         <div class="calc-result__row">
@@ -94,7 +107,7 @@ export function renderCalculadoraView(container, { openSettings }) {
           <strong id="calc-out-ops">${formatCOP(totals.energy + totals.wear + totals.packaging)}</strong>
         </div>
         <div class="calc-result__row">
-          <span>Costo total (con % fallos)</span>
+          <span id="calc-out-cost-label">Costo total (${totals.failurePct}% fallos · ${isMulti ? 'multicolor' : 'un color'})</span>
           <strong id="calc-out-cost">${formatCOP(totals.cost)}</strong>
         </div>
         <div style="border-top:1px solid rgba(255,255,255,0.24);margin-top:8px;padding-top:8px;">
@@ -106,33 +119,32 @@ export function renderCalculadoraView(container, { openSettings }) {
       <div class="card">
         <div class="section-header" style="margin-top:0;">
           <h2 class="section-title">Filamento y tiempo</h2>
-          ${calcState.mode === 'multi' ? `<button class="btn btn--soft btn--sm" data-action="add-color">+ Color</button>` : ''}
+          <span class="section-meta">${isMulti ? 'Modo multicolor' : 'Modo un color'}</span>
         </div>
-        ${colorsHtml}
-        ${
-          calcState.mode === 'multi'
-            ? `
-          <div class="field-grid">
-            <div class="field">
-              <label>Purga / desperdicio (g)</label>
-              <input class="input" type="number" inputmode="decimal" min="0" data-field="purgeGrams" value="${calcState.purgeGrams}" />
-            </div>
-            <div class="field">
-              <label>Precio kg purga</label>
-              <input class="input" type="number" inputmode="numeric" min="0" data-field="purgePricePerKg" value="${calcState.purgePricePerKg}" />
-            </div>
-          </div>
-        `
-            : ''
-        }
+
+        <div class="field">
+          <label for="calc-total-grams">Gramos totales (según la impresora, purga incluida)</label>
+          <input id="calc-total-grams" class="input" type="number" inputmode="decimal" min="0" data-field="totalGrams" value="${calcState.totalGrams}" />
+        </div>
+
+        <div class="field">
+          <label for="calc-price-kg">${isMulti ? 'Precio por kg promedio (COP$)' : 'Precio por kg (COP$)'}</label>
+          <input id="calc-price-kg" class="input" type="number" inputmode="numeric" min="0" data-field="pricePerKg" value="${calcState.pricePerKg}" />
+          ${
+            isMulti
+              ? `<span class="field-hint">Si usas filamentos de distinto precio, ingresa aquí el precio promedio por kilo.</span>`
+              : ''
+          }
+        </div>
+
         <div class="field-grid">
-          <div class="field">
-            <label>Tiempo: horas</label>
-            <input class="input" type="number" inputmode="numeric" min="0" data-field="hours" value="${calcState.hours}" />
+          <div class="field" style="margin-bottom:0;">
+            <label for="calc-hours">Tiempo: horas</label>
+            <input id="calc-hours" class="input" type="number" inputmode="numeric" min="0" data-field="hours" value="${calcState.hours}" />
           </div>
-          <div class="field">
-            <label>Tiempo: minutos</label>
-            <input class="input" type="number" inputmode="numeric" min="0" max="59" data-field="minutes" value="${calcState.minutes}" />
+          <div class="field" style="margin-bottom:0;">
+            <label for="calc-minutes">Tiempo: minutos</label>
+            <input id="calc-minutes" class="input" type="number" inputmode="numeric" min="0" max="59" data-field="minutes" value="${calcState.minutes}" />
           </div>
         </div>
       </div>
@@ -140,7 +152,7 @@ export function renderCalculadoraView(container, { openSettings }) {
       <div class="card">
         <div class="section-header" style="margin-top:0;">
           <h2 class="section-title">Parámetros editables</h2>
-          <span class="section-meta">Se guardan en Etapa 5</span>
+          <span class="section-meta">Recordados localmente</span>
         </div>
         <div class="field-grid">
           <div class="field">
@@ -159,11 +171,16 @@ export function renderCalculadoraView(container, { openSettings }) {
             <label>Empaque (COP$)</label>
             <input class="input" type="number" inputmode="numeric" min="0" data-field="packaging" value="${calcState.packaging}" />
           </div>
-          <div class="field">
-            <label>% de fallos</label>
-            <input class="input" type="number" inputmode="decimal" min="0" data-field="failurePct" value="${calcState.failurePct}" />
+          <div class="field" style="margin-bottom:0;">
+            <label>% fallos (${isMulti ? 'multicolor' : 'un color'})</label>
+            <input class="input" type="number" inputmode="decimal" min="0" data-field="${activeFailureField}" value="${activeFailureValue}" />
+            <span class="field-hint">${
+              isMulti
+                ? `Un color guardado: ${calcState.failurePctSingle}%`
+                : `Multicolor guardado: ${calcState.failurePctMulti}%`
+            }</span>
           </div>
-          <div class="field">
+          <div class="field" style="margin-bottom:0;">
             <label>% de ganancia</label>
             <input class="input" type="number" inputmode="decimal" min="0" data-field="profitPct" value="${calcState.profitPct}" />
           </div>
@@ -180,10 +197,14 @@ export function renderCalculadoraView(container, { openSettings }) {
     const t = computeTotals();
     const elMat = container.querySelector('#calc-out-material');
     const elOps = container.querySelector('#calc-out-ops');
+    const elCostLabel = container.querySelector('#calc-out-cost-label');
     const elCost = container.querySelector('#calc-out-cost');
     const elSug = container.querySelector('#calc-out-suggested');
     if (elMat) elMat.textContent = formatCOP(t.material);
     if (elOps) elOps.textContent = formatCOP(t.energy + t.wear + t.packaging);
+    if (elCostLabel) {
+      elCostLabel.textContent = `Costo total (${t.failurePct}% fallos · ${calcState.mode === 'multi' ? 'multicolor' : 'un color'})`;
+    }
     if (elCost) elCost.textContent = formatCOP(t.cost);
     if (elSug) elSug.textContent = formatCOP(t.suggested);
   };
@@ -192,32 +213,15 @@ export function renderCalculadoraView(container, { openSettings }) {
   container.querySelectorAll('[data-calc-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       calcState.mode = btn.dataset.calcMode;
+      persistCalcState();
       renderCalculadoraView(container, { openSettings });
-    });
-  });
-
-  container.querySelector('[data-action="add-color"]')?.addEventListener('click', () => {
-    calcState.colors.push({ grams: 15, pricePerKg: 95000 });
-    renderCalculadoraView(container, { openSettings });
-  });
-
-  container.querySelectorAll('[data-color-grams]').forEach((inp) => {
-    inp.addEventListener('input', () => {
-      calcState.colors[Number(inp.dataset.colorGrams)].grams = Number(inp.value) || 0;
-      updateLiveOutputs();
-    });
-  });
-
-  container.querySelectorAll('[data-color-price]').forEach((inp) => {
-    inp.addEventListener('input', () => {
-      calcState.colors[Number(inp.dataset.colorPrice)].pricePerKg = Number(inp.value) || 0;
-      updateLiveOutputs();
     });
   });
 
   container.querySelectorAll('[data-field]').forEach((inp) => {
     inp.addEventListener('input', () => {
       calcState[inp.dataset.field] = Number(inp.value) || 0;
+      persistCalcState();
       updateLiveOutputs();
     });
   });

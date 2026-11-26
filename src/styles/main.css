@@ -938,6 +938,50 @@ button {
   color: var(--text-secondary);
 }
 
+.field-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+.day-group {
+  margin-bottom: 14px;
+}
+
+.day-group:last-child {
+  margin-bottom: 0;
+}
+
+.day-group__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+  padding: 2px 4px 7px;
+}
+
+.day-group__badge {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.day-group__badge--danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.day-group__badge--accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 .input {
   width: 100%;
   min-height: 44px;

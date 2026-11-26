@@ -31,6 +31,10 @@ export function getMonthLongLabel(year, monthIndex) {
   return `${name.charAt(0).toUpperCase() + name.slice(1)} de ${year}`;
 }
 
+export function formatDayMonth(monthIndex, day) {
+  return `${Number(day)} de ${MONTHS_LONG[monthIndex]}`;
+}
+
 export function shiftMonth(year, monthIndex, delta) {
   const d = new Date(year, monthIndex + delta, 1);
   return { year: d.getFullYear(), month: d.getMonth() };

@@ -3,6 +3,7 @@ import {
   formatCOP,
   getMonthShortLabel,
   getMonthLongLabel,
+  formatDayMonth,
   shiftMonth,
   getDaysInMonth,
   getFirstWeekdayMonday,
@@ -19,7 +20,7 @@ const viewState = {
 
 // Datos visuales de demostración para Etapa 1 (en Etapa 2 y 3 vienen 100% de SQLite)
 const DEMO_BUDGET = [
-  { name: 'Alquiler', icon: 'home', color: 'var(--cat-rent)', planned: 700000, spent: 700000, day: 5 },
+  { name: 'Alquiler', icon: 'home', color: 'var(--cat-rent)', planned: 700000, spent: 700000, day: 3 },
   { name: 'Alimentación', icon: 'utensils', color: 'var(--cat-food)', planned: 550000, spent: 310000, day: 15 },
   { name: 'Transporte (moto)', icon: 'bike', color: 'var(--cat-transport)', planned: 260000, spent: 185000, day: null },
   { name: 'Servicios', icon: 'zap', color: 'var(--cat-services)', planned: 220000, spent: 0, day: 25 },
@@ -28,7 +29,87 @@ const DEMO_BUDGET = [
 
 const DEMO_SALARY = 3000000;
 
-function renderTopHeader(onOpenSettings) {
+function getDemoTimelineItems(year, month) {
+  const today = new Date();
+  const isCurrentMonth = today.getFullYear() === year && today.getMonth() === month;
+  const todayDay = today.getDate();
+
+  const rentDay = clampDayToMonth(year, month, 3);
+  const gasMotoDay = clampDayToMonth(year, month, 12);
+  const subsDay = clampDayToMonth(year, month, 18);
+  const servicesDay = clampDayToMonth(year, month, isCurrentMonth ? todayDay : 25);
+  const salaryDay = clampDayToMonth(year, month, 30);
+
+  return [
+    {
+      id: 'rent',
+      kind: 'registered',
+      type: 'expense',
+      day: rentDay,
+      title: 'Alquiler',
+      account: 'Bancolombia',
+      detail: 'Bancolombia · Pagado',
+      amount: -700000,
+      icon: 'home',
+      color: 'var(--cat-rent)',
+      overdue: false,
+    },
+    {
+      id: 'moto-gas',
+      kind: 'registered',
+      type: 'expense',
+      day: gasMotoDay,
+      title: 'Gasolina moto',
+      account: 'Efectivo',
+      detail: 'Efectivo · Gasto registrado',
+      amount: -45000,
+      icon: 'bike',
+      color: 'var(--cat-transport)',
+      overdue: false,
+    },
+    {
+      id: 'subs-tc',
+      kind: 'registered',
+      type: 'expense',
+      day: subsDay,
+      title: 'Gemini Pro & Claro',
+      account: 'Tarjeta Banco de Bogotá',
+      detail: 'Gasto con tarjeta · Aumenta deuda',
+      amount: -85000,
+      icon: 'tv',
+      color: 'var(--cat-subs)',
+      overdue: false,
+    },
+    {
+      id: 'services-pending',
+      kind: 'pending_expense',
+      type: 'expense',
+      day: servicesDay,
+      title: 'Servicios · Gas y energía',
+      account: 'Planeado',
+      detail: isCurrentMonth && servicesDay <= todayDay ? 'Vence hoy · Sin marcar' : 'Pago planeado pendiente',
+      amount: -220000,
+      icon: 'zap',
+      color: 'var(--cat-services)',
+      overdue: isCurrentMonth && servicesDay <= todayDay,
+    },
+    {
+      id: 'salary-pending',
+      kind: 'pending_income',
+      type: 'income',
+      day: salaryDay,
+      title: 'Salario mensual',
+      account: 'Planeado',
+      detail: 'Pendiente · Día de pago',
+      amount: DEMO_SALARY,
+      icon: 'banknote',
+      color: 'var(--cat-income)',
+      overdue: false,
+    },
+  ];
+}
+
+function renderTopHeader() {
   const prev = shiftMonth(viewState.year, viewState.month, -1);
   const next = shiftMonth(viewState.year, viewState.month, 1);
 
@@ -64,9 +145,91 @@ function renderTopHeader(onOpenSettings) {
   `;
 }
 
-function renderMovimientosSubTab() {
+function renderItemCard(item, monthIndex) {
+  const dateLabel = formatDayMonth(monthIndex, item.day);
+  const isAlert = item.kind === 'pending_expense' && item.overdue;
+  const isPendingIncome = item.kind === 'pending_income';
+  const itemClass = isAlert ? 'tx-item tx-item--alert' : isPendingIncome ? 'tx-item tx-item--pending-income' : 'tx-item';
+
+  const amountClass =
+    item.type === 'income'
+      ? 'tx-amount tx-amount--income'
+      : isAlert
+        ? 'tx-amount tx-amount--danger'
+        : 'tx-amount tx-amount--expense';
+
+  let actionBtnHtml = '';
+  if (item.kind === 'pending_expense') {
+    actionBtnHtml = `<button class="btn ${isAlert ? 'btn--danger' : 'btn--soft'} btn--sm" data-action="demo-paid">Marcar como pagado</button>`;
+  } else if (item.kind === 'pending_income') {
+    actionBtnHtml = `<button class="btn btn--income btn--sm" data-action="demo-salary">Marcar como recibido</button>`;
+  }
+
   return `
-    <div class="stage-pill">${icon('sparkles', { size: 13 })} Etapa 1 · Vista previa de diseño (datos reales en Etapas 2–3)</div>
+    <div class="${itemClass}">
+      <div class="tx-icon" style="background: ${item.color};">${icon(item.icon, { size: 20 })}</div>
+      <div class="tx-body">
+        <div class="tx-title">${item.title} · ${dateLabel}</div>
+        <div class="tx-sub ${isAlert ? 'tx-sub--danger' : ''}">${item.detail}</div>
+      </div>
+      <div class="tx-right">
+        <span class="${amountClass}">${formatCOP(item.amount, { signed: item.type === 'income' })}</span>
+        ${actionBtnHtml}
+      </div>
+    </div>
+  `;
+}
+
+function renderGroupedByDay(items, year, monthIndex) {
+  const today = new Date();
+  const isCurrentMonth = today.getFullYear() === year && today.getMonth() === monthIndex;
+  const todayDay = today.getDate();
+
+  // Ordenar por fecha ascendente dentro del mes y agrupar por día
+  const sorted = [...items].sort((a, b) => a.day - b.day);
+  const groups = new Map();
+  for (const item of sorted) {
+    if (!groups.has(item.day)) groups.set(item.day, []);
+    groups.get(item.day).push(item);
+  }
+
+  return Array.from(groups.entries())
+    .map(([day, dayItems]) => {
+      const dateHeading = formatDayMonth(monthIndex, day);
+      const isToday = isCurrentMonth && day === todayDay;
+      const hasOverdue = dayItems.some((it) => it.overdue);
+      const hasPending = dayItems.some((it) => it.kind !== 'registered');
+
+      let badgeHtml = '';
+      if (hasOverdue) {
+        badgeHtml = `<span class="day-group__badge day-group__badge--danger">Vence hoy</span>`;
+      } else if (isToday) {
+        badgeHtml = `<span class="day-group__badge day-group__badge--accent">Hoy</span>`;
+      } else if (hasPending) {
+        badgeHtml = `<span class="day-group__badge">Pendiente</span>`;
+      }
+
+      return `
+        <div class="day-group">
+          <div class="day-group__header">
+            <span>${dateHeading}</span>
+            ${badgeHtml}
+          </div>
+          <div class="tx-list">
+            ${dayItems.map((it) => renderItemCard(it, monthIndex)).join('')}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderMovimientosSubTab() {
+  const timeline = getDemoTimelineItems(viewState.year, viewState.month);
+  const groupedHtml = renderGroupedByDay(timeline, viewState.year, viewState.month);
+
+  return `
+    <div class="stage-pill">${icon('sparkles', { size: 13 })} Etapa 1 · Agrupados por día y ordenados por fecha</div>
 
     <div class="quick-actions">
       <button class="btn btn--expense" data-action="demo-expense">
@@ -78,75 +241,11 @@ function renderMovimientosSubTab() {
     </div>
 
     <div class="section-header">
-      <h2 class="section-title">Pendientes y alertas</h2>
-      <span class="section-meta">Planeado</span>
+      <h2 class="section-title">Movimientos y pendientes · ${getMonthShortLabel(viewState.year, viewState.month)}</h2>
+      <span class="section-meta">${timeline.length} ítems</span>
     </div>
 
-    <div class="tx-list">
-      <div class="tx-item tx-item--alert">
-        <div class="tx-icon" style="background: var(--cat-services);">${icon('zap', { size: 20 })}</div>
-        <div class="tx-body">
-          <div class="tx-title">Servicios · Gas y energía</div>
-          <div class="tx-sub tx-sub--danger">Vence hoy · Sin marcar</div>
-        </div>
-        <div class="tx-right">
-          <span class="tx-amount tx-amount--danger">${formatCOP(-220000)}</span>
-          <button class="btn btn--danger btn--sm" data-action="demo-paid">Marcar como pagado</button>
-        </div>
-      </div>
-
-      <div class="tx-item tx-item--pending-income">
-        <div class="tx-icon" style="background: var(--cat-income);">${icon('banknote', { size: 20 })}</div>
-        <div class="tx-body">
-          <div class="tx-title">Salario mensual</div>
-          <div class="tx-sub">Pendiente · Día de pago</div>
-        </div>
-        <div class="tx-right">
-          <span class="tx-amount tx-amount--income">${formatCOP(DEMO_SALARY, { signed: true })}</span>
-          <button class="btn btn--income btn--sm" data-action="demo-salary">Marcar como recibido</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="section-header">
-      <h2 class="section-title">Registrados en ${getMonthShortLabel(viewState.year, viewState.month)}</h2>
-      <span class="section-meta">3 mov.</span>
-    </div>
-
-    <div class="tx-list">
-      <div class="tx-item">
-        <div class="tx-icon" style="background: var(--cat-rent);">${icon('home', { size: 20 })}</div>
-        <div class="tx-body">
-          <div class="tx-title">Alquiler</div>
-          <div class="tx-sub">Bancolombia · Pagado</div>
-        </div>
-        <div class="tx-right">
-          <span class="tx-amount tx-amount--expense">${formatCOP(-700000)}</span>
-        </div>
-      </div>
-
-      <div class="tx-item">
-        <div class="tx-icon" style="background: var(--cat-subs);">${icon('tv', { size: 20 })}</div>
-        <div class="tx-body">
-          <div class="tx-title">Gemini Pro & Claro</div>
-          <div class="tx-sub">Tarjeta Banco de Bogotá · Aumenta deuda</div>
-        </div>
-        <div class="tx-right">
-          <span class="tx-amount tx-amount--expense">${formatCOP(-85000)}</span>
-        </div>
-      </div>
-
-      <div class="tx-item">
-        <div class="tx-icon" style="background: var(--cat-transport);">${icon('bike', { size: 20 })}</div>
-        <div class="tx-body">
-          <div class="tx-title">Gasolina moto</div>
-          <div class="tx-sub">Efectivo · Semanal</div>
-        </div>
-        <div class="tx-right">
-          <span class="tx-amount tx-amount--expense">${formatCOP(-45000)}</span>
-        </div>
-      </div>
-    </div>
+    ${groupedHtml}
   `;
 }
 
@@ -157,15 +256,12 @@ function renderCalendarioSubTab() {
   const isCurrentMonth = today.getFullYear() === viewState.year && today.getMonth() === viewState.month;
   const todayDay = today.getDate();
 
-  const salaryDay = clampDayToMonth(viewState.year, viewState.month, 30);
-  const eventsByDay = {
-    5: [{ icon: 'home', color: 'var(--cat-rent)', label: 'Alquiler', amount: -700000, overdue: false }],
-    18: [{ icon: 'tv', color: 'var(--cat-subs)', label: 'Suscripciones', amount: -85000, overdue: false }],
-    [clampDayToMonth(viewState.year, viewState.month, todayDay)]: [
-      { icon: 'zap', color: 'var(--cat-services)', label: 'Servicios (vence hoy)', amount: -220000, overdue: true },
-    ],
-    [salaryDay]: [{ icon: 'banknote', color: 'var(--cat-income)', label: 'Salario (pendiente)', amount: DEMO_SALARY, overdue: false }],
-  };
+  const timeline = getDemoTimelineItems(viewState.year, viewState.month);
+  const eventsByDay = {};
+  for (const item of timeline) {
+    if (!eventsByDay[item.day]) eventsByDay[item.day] = [];
+    eventsByDay[item.day].push(item);
+  }
 
   let cells = '';
   for (let i = 0; i < startOffset; i++) {
@@ -212,7 +308,6 @@ function renderPresupuestoSubTab() {
   const plannedSavings = Math.max(0, DEMO_SALARY - totalPlanned);
   const savingsPct = Math.round((plannedSavings / DEMO_SALARY) * 100);
 
-  // Segmentos SVG del anillo (radio 80, circunferencia = 2 * pi * 80 ≈ 502.65)
   const radius = 80;
   const C = 2 * Math.PI * radius;
   const segments = [
@@ -231,7 +326,6 @@ function renderPresupuestoSubTab() {
     })
     .join('');
 
-  // Íconos satelitales alrededor del anillo
   let midAngleAcc = -Math.PI / 2;
   const orbitHtml = segments
     .map((seg) => {
@@ -314,7 +408,7 @@ export function renderMovimientosView(container, { openSettings, openDayPreview 
         ? renderPresupuestoSubTab()
         : renderMovimientosSubTab();
 
-  container.innerHTML = `<section class="screen">${renderTopHeader(openSettings)}${bodyHtml}</section>`;
+  container.innerHTML = `<section class="screen">${renderTopHeader()}${bodyHtml}</section>`;
 
   container.querySelector('[data-action="open-settings"]')?.addEventListener('click', openSettings);
   container.querySelector('[data-action="month-prev"]')?.addEventListener('click', () => {
@@ -343,11 +437,15 @@ export function renderMovimientosView(container, { openSettings, openDayPreview 
   container.querySelector('[data-action="demo-income"]')?.addEventListener('click', () => {
     showToast('Registro de ingresos reales disponible en la Etapa 3');
   });
-  container.querySelector('[data-action="demo-paid"]')?.addEventListener('click', () => {
-    showToast('En Etapa 3 esto registrará el pago, descontará la cuenta y quitará el rojo');
+  container.querySelectorAll('[data-action="demo-paid"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      showToast('En Etapa 3 esto registrará el pago, descontará la cuenta y quitará el rojo');
+    });
   });
-  container.querySelector('[data-action="demo-salary"]')?.addEventListener('click', () => {
-    showToast('En Etapa 3 sumará el salario a tu cuenta elegida sin duplicar');
+  container.querySelectorAll('[data-action="demo-salary"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      showToast('En Etapa 3 sumará el salario a tu cuenta elegida sin duplicar');
+    });
   });
 
   container.querySelectorAll('[data-cal-day]').forEach((dayBtn) => {
