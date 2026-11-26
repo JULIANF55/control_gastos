@@ -318,6 +318,269 @@ export async function saveOnboardingData({
 }
 
 /**
+ * Aplica o revierte el efecto contable de una transacción sobre los saldos reales:
+ * - income: suma al saldo de account_id
+ * - expense: resta del saldo de account_id (en tarjeta de crédito, donde balance = -deuda, restar AUMENTA la deuda)
+ * - transfer: resta de account_id y suma a to_account_id (pagar tarjeta reduce deuda; aportar a CDT aumenta CDT)
+ */
+async function applyBalanceDelta(tx, sign = 1) {
+  const amt = Math.abs(Math.round(Number(tx.amount) || 0)) * sign;
+  if (amt === 0) return;
+
+  const adjustAccount = async (accountId, delta) => {
+    if (!accountId || delta === 0) return;
+    if (!isNative) {
+      const acc = webStore.accounts.find((a) => a.id === accountId);
+      if (acc) {
+        acc.balance = Math.round((Number(acc.balance) || 0) + delta);
+        if (acc.type === 'cdt' && acc.balance > 0) acc.cdt_opened = 1;
+      }
+      return;
+    }
+    await db.run(`UPDATE accounts SET balance = balance + ? WHERE id = ?`, [delta, accountId]);
+    if (delta > 0) {
+      await db.run(`UPDATE accounts SET cdt_opened = 1 WHERE id = ? AND type = 'cdt'`, [accountId]);
+    }
+  };
+
+  if (tx.type === 'income') {
+    await adjustAccount(tx.account_id, amt);
+  } else if (tx.type === 'expense') {
+    await adjustAccount(tx.account_id, -amt);
+  } else if (tx.type === 'transfer') {
+    await adjustAccount(tx.account_id, -amt);
+    await adjustAccount(tx.to_account_id, amt);
+  }
+}
+
+export async function addTransaction({
+  type,
+  amount,
+  category_id = null,
+  account_id,
+  to_account_id = null,
+  planned_item_id = null,
+  planned_period = null,
+  date,
+  note = '',
+  is_business = 0,
+}) {
+  await initDatabase();
+  const cleanAmount = Math.abs(Math.round(Number(amount) || 0));
+  if (cleanAmount <= 0) throw new Error('El valor debe ser mayor a COP$0');
+  if (!account_id) throw new Error('Selecciona una cuenta');
+
+  // Evitar duplicados al marcar un pago planeado o salario
+  if (planned_item_id && planned_period) {
+    if (!isNative) {
+      const dup = webStore.transactions.find(
+        (t) => t.planned_item_id === planned_item_id && t.planned_period === planned_period
+      );
+      if (dup) return { duplicate: true, transaction: dup };
+    } else {
+      const existing = await db.query(
+        `SELECT id FROM transactions WHERE planned_item_id = ? AND planned_period = ? LIMIT 1`,
+        [planned_item_id, planned_period]
+      );
+      if (existing.values && existing.values.length > 0) {
+        return { duplicate: true, transaction: existing.values[0] };
+      }
+    }
+  }
+
+  const tx = {
+    id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    type,
+    amount: cleanAmount,
+    category_id,
+    account_id,
+    to_account_id,
+    planned_item_id,
+    planned_period,
+    date,
+    note: String(note || '').trim(),
+    is_business: is_business ? 1 : 0,
+    created_at: new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    webStore.transactions.push(tx);
+    await applyBalanceDelta(tx, 1);
+    saveWebStore();
+    return { duplicate: false, transaction: tx };
+  }
+
+  await db.run(
+    `INSERT INTO transactions (
+      id, type, amount, category_id, account_id, to_account_id,
+      planned_item_id, planned_period, date, note, is_business, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      tx.id,
+      tx.type,
+      tx.amount,
+      tx.category_id,
+      tx.account_id,
+      tx.to_account_id,
+      tx.planned_item_id,
+      tx.planned_period,
+      tx.date,
+      tx.note,
+      tx.is_business,
+      tx.created_at,
+    ]
+  );
+  await applyBalanceDelta(tx, 1);
+  return { duplicate: false, transaction: tx };
+}
+
+export async function updateTransaction(id, updates) {
+  await initDatabase();
+  let oldTx = null;
+  if (!isNative) {
+    oldTx = webStore.transactions.find((t) => t.id === id);
+  } else {
+    const res = await db.query(`SELECT * FROM transactions WHERE id = ? LIMIT 1`, [id]);
+    oldTx = res.values?.[0] || null;
+  }
+  if (!oldTx) throw new Error('Movimiento no encontrado');
+
+  const nextTx = {
+    ...oldTx,
+    type: updates.type ?? oldTx.type,
+    amount: Math.abs(Math.round(Number(updates.amount ?? oldTx.amount) || 0)),
+    category_id: updates.category_id !== undefined ? updates.category_id : oldTx.category_id,
+    account_id: updates.account_id ?? oldTx.account_id,
+    to_account_id: updates.to_account_id !== undefined ? updates.to_account_id : oldTx.to_account_id,
+    date: updates.date ?? oldTx.date,
+    note: updates.note !== undefined ? String(updates.note || '').trim() : oldTx.note,
+  };
+  if (nextTx.amount <= 0) throw new Error('El valor debe ser mayor a COP$0');
+
+  // Revertir saldo anterior y aplicar saldo nuevo
+  await applyBalanceDelta(oldTx, -1);
+
+  if (!isNative) {
+    Object.assign(oldTx, nextTx);
+    await applyBalanceDelta(nextTx, 1);
+    saveWebStore();
+    return nextTx;
+  }
+
+  await db.run(
+    `UPDATE transactions
+     SET type = ?, amount = ?, category_id = ?, account_id = ?, to_account_id = ?, date = ?, note = ?
+     WHERE id = ?`,
+    [
+      nextTx.type,
+      nextTx.amount,
+      nextTx.category_id,
+      nextTx.account_id,
+      nextTx.to_account_id,
+      nextTx.date,
+      nextTx.note,
+      id,
+    ]
+  );
+  await applyBalanceDelta(nextTx, 1);
+  return nextTx;
+}
+
+export async function deleteTransaction(id) {
+  await initDatabase();
+  let oldTx = null;
+  if (!isNative) {
+    const idx = webStore.transactions.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    oldTx = webStore.transactions[idx];
+    await applyBalanceDelta(oldTx, -1);
+    webStore.transactions.splice(idx, 1);
+    saveWebStore();
+    return;
+  }
+
+  const res = await db.query(`SELECT * FROM transactions WHERE id = ? LIMIT 1`, [id]);
+  oldTx = res.values?.[0] || null;
+  if (!oldTx) return;
+  await applyBalanceDelta(oldTx, -1);
+  await db.run(`DELETE FROM transactions WHERE id = ?`, [id]);
+}
+
+export async function upsertPlannedItem(item) {
+  await initDatabase();
+  const id = item.id || `plan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const isWeekly = item.frequency === 'weekly';
+  const weeklyBase = isWeekly ? Math.abs(Math.round(Number(item.weekly_base ?? item.amount) || 0)) : null;
+  const monthlyAmount = isWeekly ? Math.round(weeklyBase * 4.33) : Math.abs(Math.round(Number(item.amount) || 0));
+
+  const record = {
+    id,
+    name: String(item.name || '').trim(),
+    category_id: item.category_id,
+    type: item.type || 'expense',
+    amount: monthlyAmount,
+    frequency: isWeekly ? 'weekly' : 'monthly',
+    weekly_base: weeklyBase,
+    pay_day: isWeekly ? null : item.pay_day ? Number(item.pay_day) : null,
+    weekday: isWeekly ? Number(item.weekday) || 1 : null,
+    account_id: item.account_id || null,
+    subscription_brand: item.subscription_brand || null,
+    active: 1,
+    created_at: item.created_at || new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    const idx = webStore.planned_items.findIndex((p) => p.id === id);
+    if (idx >= 0) webStore.planned_items[idx] = record;
+    else webStore.planned_items.push(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO planned_items (
+      id, name, category_id, type, amount, frequency,
+      weekly_base, pay_day, weekday, account_id, subscription_brand, active, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      category_id = excluded.category_id,
+      type = excluded.type,
+      amount = excluded.amount,
+      frequency = excluded.frequency,
+      weekly_base = excluded.weekly_base,
+      pay_day = excluded.pay_day,
+      weekday = excluded.weekday,
+      account_id = excluded.account_id`,
+    [
+      record.id,
+      record.name,
+      record.category_id,
+      record.type,
+      record.amount,
+      record.frequency,
+      record.weekly_base,
+      record.pay_day,
+      record.weekday,
+      record.account_id,
+      record.subscription_brand,
+      record.created_at,
+    ]
+  );
+  return record;
+}
+
+export async function deletePlannedItem(id) {
+  await initDatabase();
+  if (!isNative) {
+    webStore.planned_items = webStore.planned_items.filter((p) => p.id !== id);
+    saveWebStore();
+    return;
+  }
+  await db.run(`DELETE FROM planned_items WHERE id = ?`, [id]);
+}
+
+/**
  * Borra absolutamente todos los datos del usuario en SQLite y localStorage.
  * Llamado únicamente tras doble confirmación explícita en Ajustes.
  */

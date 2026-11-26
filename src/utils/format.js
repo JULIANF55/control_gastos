@@ -70,6 +70,37 @@ export function addMonthsToDate(months) {
   };
 }
 
+export function formatISODate(year, monthIndex, day) {
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function getTodayISO() {
+  const d = new Date();
+  return formatISODate(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+const WEEKDAY_NAMES = ['', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+
+export function getWeekdayLabel(weekdayMon1to7) {
+  return WEEKDAY_NAMES[Number(weekdayMon1to7)] || 'Lunes';
+}
+
+/**
+ * Devuelve todos los días del mes que caen en el día de la semana indicado
+ * (1 = Lunes ... 7 = Domingo). Usado para pagos semanales cada semana.
+ */
+export function getWeekdayDatesInMonth(year, monthIndex, weekdayMon1to7) {
+  const target = Math.min(7, Math.max(1, Number(weekdayMon1to7) || 1));
+  const totalDays = getDaysInMonth(year, monthIndex);
+  const result = [];
+  for (let d = 1; d <= totalDays; d++) {
+    const jsDay = new Date(year, monthIndex, d).getDay();
+    const mon1to7 = jsDay === 0 ? 7 : jsDay;
+    if (mon1to7 === target) result.push(d);
+  }
+  return result;
+}
+
 export function shiftMonth(year, monthIndex, delta) {
   const d = new Date(year, monthIndex + delta, 1);
   return { year: d.getFullYear(), month: d.getMonth() };

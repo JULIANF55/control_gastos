@@ -8,7 +8,6 @@ import { initDatabase, isOnboardingCompleted } from './db/database.js';
 import { initTheme } from './state/theme.js';
 import { loadCustomLogosManifest } from './utils/logos.js';
 import { icon } from './utils/icons.js';
-import { formatCOP, getMonthLongLabel } from './utils/format.js';
 import { mountOnboarding } from './views/onboarding.js';
 import { renderMovimientosView } from './views/movimientos.js';
 import { renderPatrimonioView } from './views/patrimonio.js';
@@ -16,7 +15,6 @@ import { renderMetasView } from './views/metas.js';
 import { renderJulifor3DView } from './views/julifor3d.js';
 import { renderCalculadoraView } from './views/calculadora.js';
 import { openSettingsOverlay } from './views/ajustes.js';
-import { showToast } from './components/toast.js';
 
 const TABS = [
   { id: 'patrimonio', label: 'Patrimonio', icon: 'wallet' },
@@ -35,6 +33,10 @@ const viewContainer = document.getElementById('view-container');
 const bottomNav = document.getElementById('bottom-nav');
 const overlayRoot = document.getElementById('overlay-root');
 
+function setCloseOverlay(fn) {
+  closeCurrentOverlay = fn;
+}
+
 function openSettings() {
   closeCurrentOverlay = openSettingsOverlay(overlayRoot, {
     onClose: () => {
@@ -43,66 +45,9 @@ function openSettings() {
     onDataWiped: () => {
       startOnboardingFlow();
     },
-  });
-}
-
-function openDayPreview({ year, month, day, items = [] }) {
-  overlayRoot.classList.add('is-open');
-  overlayRoot.setAttribute('aria-hidden', 'false');
-
-  const close = () => {
-    overlayRoot.classList.remove('is-open');
-    overlayRoot.setAttribute('aria-hidden', 'true');
-    overlayRoot.innerHTML = '';
-    closeCurrentOverlay = null;
-  };
-  closeCurrentOverlay = close;
-
-  const listHtml =
-    items.length > 0
-      ? `<div class="tx-list" style="margin-bottom:14px;">${items
-          .map(
-            (it) => `
-          <div class="tx-item ${it.overdue ? 'tx-item--alert' : ''}">
-            <div class="tx-icon" style="background:${it.color};">${icon(it.icon, { size: 18 })}</div>
-            <div class="tx-body">
-              <div class="tx-title">${it.title}</div>
-              <div class="tx-sub">${it.detail}</div>
-            </div>
-            <div class="tx-right">
-              <span class="tx-amount">${formatCOP(it.amount, { signed: it.type === 'income' })}</span>
-            </div>
-          </div>
-        `
-          )
-          .join('')}</div>`
-      : `<p style="font-size:0.86rem;color:var(--text-secondary);margin:0 0 14px;">No hay ítems programados para este día todavía.</p>`;
-
-  overlayRoot.innerHTML = `
-    <div class="sheet-backdrop" data-close-backdrop>
-      <div class="sheet">
-        <div class="sheet-header">
-          <h2 class="sheet-title">${day} de ${getMonthLongLabel(year, month).toLowerCase()}</h2>
-          <button class="icon-btn" data-close-sheet aria-label="Cerrar">${icon('x', { size: 18 })}</button>
-        </div>
-        ${listHtml}
-        <div class="quick-actions" style="margin-bottom:0;">
-          <button class="btn btn--expense" data-day-add="gasto">${icon('minus', { size: 16 })} + Gasto</button>
-          <button class="btn btn--income" data-day-add="ingreso">${icon('plus', { size: 16 })} + Ingreso</button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  overlayRoot.querySelector('[data-close-sheet]')?.addEventListener('click', close);
-  overlayRoot.querySelector('[data-close-backdrop]')?.addEventListener('click', (e) => {
-    if (e.target === e.currentTarget) close();
-  });
-  overlayRoot.querySelectorAll('[data-day-add]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      close();
-      showToast(`Agregar ${btn.dataset.dayAdd} el día ${day} se activa en la Etapa 3`);
-    });
+    onChanged: () => {
+      renderActiveView();
+    },
   });
 }
 
@@ -134,7 +79,7 @@ function renderBottomNav() {
 }
 
 async function renderActiveView() {
-  const ctx = { openSettings, openDayPreview };
+  const ctx = { openSettings, overlayRoot, setCloseOverlay };
   switch (activeTab) {
     case 'patrimonio':
       await renderPatrimonioView(viewContainer, ctx);
@@ -190,6 +135,11 @@ async function bootstrap() {
         return;
       }
       if (inOnboarding) {
+        const modalClose = viewContainer.querySelector('[data-modal-close]');
+        if (modalClose) {
+          modalClose.click();
+          return;
+        }
         const backBtn = viewContainer.querySelector('[data-ob-back]');
         if (backBtn && !backBtn.classList.contains('ob-back-btn--hidden')) {
           backBtn.click();
