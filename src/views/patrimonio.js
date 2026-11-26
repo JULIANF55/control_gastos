@@ -8,7 +8,12 @@ function getAccountMeta(acc) {
   if (acc.type === 'credit_card') {
     const cut = acc.cut_day || 15;
     const pay = acc.pay_day || 30;
-    return `Corte ${cut} · Pago ${pay} (resta)`;
+    const limit = Number(acc.credit_limit) || 0;
+    const debt = Math.max(0, -(Number(acc.balance) || 0));
+    const avail = Math.max(0, limit - debt);
+    return limit > 0
+      ? `Disp: ${formatCOP(avail)} · Corte ${cut} · Pago ${pay}`
+      : `Corte ${cut} · Pago ${pay} (resta)`;
   }
   if (acc.type === 'cdt') {
     if (!acc.cdt_opened && Number(acc.balance) === 0) {

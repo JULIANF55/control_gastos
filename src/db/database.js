@@ -267,8 +267,8 @@ export async function saveOnboardingData({
     await db.run(
       `INSERT INTO planned_items (
         id, name, category_id, type, amount, frequency,
-        weekly_base, pay_day, account_id, subscription_brand, active, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        weekly_base, pay_day, weekday, account_id, subscription_brand, active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
       [
         p.id,
         p.name,
@@ -278,6 +278,7 @@ export async function saveOnboardingData({
         p.frequency || 'monthly',
         p.weekly_base !== undefined && p.weekly_base !== null ? Math.round(Number(p.weekly_base)) : null,
         p.pay_day ?? null,
+        p.weekday ?? null,
         p.account_id || null,
         p.subscription_brand || null,
         nowIso,

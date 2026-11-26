@@ -3,6 +3,7 @@ import { formatCOP } from '../utils/format.js';
 import { showToast } from '../components/toast.js';
 
 const STORAGE_CALC_KEY = 'jfinanzas_calc3d_prefs';
+const STORAGE_PROFIT150_MIGRATED_KEY = 'jfinanzas_calc3d_profit150_v1';
 
 const DEFAULT_CALC_STATE = {
   mode: 'single', // 'single' | 'multi'
@@ -16,19 +17,30 @@ const DEFAULT_CALC_STATE = {
   packaging: 3000,
   failurePctSingle: 5,
   failurePctMulti: 10,
-  profitPct: 45,
+  profitPct: 150,
 };
 
 function loadCalcState() {
   try {
     const raw = localStorage.getItem(STORAGE_CALC_KEY);
-    if (!raw) return { ...DEFAULT_CALC_STATE };
+    const alreadyMigrated = localStorage.getItem(STORAGE_PROFIT150_MIGRATED_KEY) === '1';
+    if (!raw) {
+      localStorage.setItem(STORAGE_PROFIT150_MIGRATED_KEY, '1');
+      return { ...DEFAULT_CALC_STATE };
+    }
     const parsed = JSON.parse(raw);
-    return {
+    const state = {
       ...DEFAULT_CALC_STATE,
       ...parsed,
       mode: parsed.mode === 'multi' ? 'multi' : 'single',
     };
+    if (!alreadyMigrated) {
+      // Fuerza 150% (precio = costo x 2,5) también si ya había otro valor guardado
+      state.profitPct = 150;
+      localStorage.setItem(STORAGE_PROFIT150_MIGRATED_KEY, '1');
+      localStorage.setItem(STORAGE_CALC_KEY, JSON.stringify(state));
+    }
+    return state;
   } catch {
     return { ...DEFAULT_CALC_STATE };
   }

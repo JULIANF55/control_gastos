@@ -160,7 +160,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped }) {
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v0.2.0 · Etapa 2 (Configuración inicial y SQLite)<br />
+            JFinanzas v0.2.1 · Etapa 2 (Ajustes de configuración inicial y SQLite)<br />
             Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36
           </div>
         </div>

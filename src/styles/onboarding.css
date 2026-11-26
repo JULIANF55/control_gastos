@@ -400,50 +400,159 @@
   flex-shrink: 0;
 }
 
-/* Selector de día del mes (grilla compacta 1-31 igual a las referencias) */
+/* Selector de día del mes elegante (estilo referencias, círculos suaves) */
 .day-picker-title {
   text-align: center;
-  font-size: 0.8rem;
+  font-size: 0.88rem;
   font-weight: 800;
-  color: var(--text-secondary);
-  margin: 12px 0 8px;
+  color: var(--text-primary);
+  margin: 4px 0 12px;
 }
 
 .day-picker-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  gap: 5px;
+  gap: 7px;
+  justify-items: center;
 }
 
 .day-pill {
-  height: 34px;
-  border-radius: 10px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
   background: var(--surface-2);
   color: var(--text-primary);
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid transparent;
-  transition: all 140ms ease;
+  border: 1px solid var(--border);
+  transition: transform 140ms var(--ease-spring), background 140ms ease, color 140ms ease;
 }
 
 .day-pill:active {
-  transform: scale(0.92);
+  transform: scale(0.9);
 }
 
 .day-pill.is-selected {
   background: var(--active-cat-color, var(--accent));
   color: #ffffff;
+  border-color: transparent;
   font-weight: 900;
-  box-shadow: var(--shadow-sm);
+  transform: scale(1.06);
+  box-shadow: var(--shadow-md);
 }
 
 .day-pill--none {
   grid-column: span 4;
-  font-size: 0.74rem;
+  width: 100%;
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
   color: var(--text-secondary);
+}
+
+.day-pill--confirm-dot {
+  background: var(--active-cat-color, var(--accent));
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Ventana superpuesta de fecha, suscripción, servicio o frecuencia */
+.ob-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: var(--overlay-backdrop);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  padding-bottom: calc(14px + var(--safe-bottom));
+  animation: fadeIn 180ms ease;
+}
+
+.ob-modal-card {
+  width: 100%;
+  max-width: 460px;
+  max-height: 88dvh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 28px;
+  padding: 18px 18px 20px;
+  box-shadow: var(--shadow-lg);
+  animation: slideUp 240ms var(--ease-spring);
+}
+
+.ob-modal-handle {
+  width: 42px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  margin: 0 auto 14px;
+}
+
+.ob-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.ob-modal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin: 8px auto 0;
+}
+
+/* Selector de días de la semana para Transporte semanal */
+.weekday-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.weekday-pill {
+  min-height: 42px;
+  padding: 8px 6px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1.5px solid var(--border);
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  transition: all 140ms ease;
+}
+
+.weekday-pill.is-selected {
+  background: var(--active-cat-color, #2B60C9);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: var(--shadow-sm);
+}
+
+.ob-error-box {
+  background: var(--danger-bg);
+  border: 1.5px solid var(--danger-border);
+  color: var(--danger);
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  margin-top: 8px;
 }
 
 /* Grilla de tarjetas de suscripciones y servicios (Paso 3 y Paso 6) */

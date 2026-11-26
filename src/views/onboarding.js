@@ -10,10 +10,10 @@ import { renderBrandBadge } from '../utils/logos.js';
 import { saveOnboardingData } from '../db/database.js';
 import { showToast } from '../components/toast.js';
 
-const SUBSCRIPTION_CATALOG = [
+// Claro removido de Suscripciones (el plan móvil queda en Servicios)
+export const SUBSCRIPTION_CATALOG = [
   { id: 'netflix', name: 'Netflix', bg: '#E50914', fg: '#FFFFFF', short: 'N' },
   { id: 'gemini-pro', name: 'Gemini Pro', bg: '#1A73E8', fg: '#FFFFFF', short: 'G' },
-  { id: 'claro', name: 'Claro', bg: '#DA291C', fg: '#FFFFFF', short: 'CL' },
   { id: 'spotify', name: 'Spotify', bg: '#1DB954', fg: '#091E0F', short: 'SP' },
   { id: 'disney', name: 'Disney+', bg: '#113CCF', fg: '#FFFFFF', short: 'D+' },
   { id: 'youtube', name: 'YouTube', bg: '#FF0000', fg: '#FFFFFF', short: 'YT' },
@@ -27,8 +27,18 @@ const SERVICES_CATALOG = [
   { id: 'energia', name: 'Energía', bg: '#0E7490', fg: '#FFFFFF', short: 'LUZ' },
   { id: 'agua', name: 'Agua', bg: '#0284C7', fg: '#FFFFFF', short: 'H2O' },
   { id: 'internet', name: 'Internet', bg: '#0F766E', fg: '#FFFFFF', short: 'NET' },
-  { id: 'celular', name: 'Plan móvil', bg: '#0D9488', fg: '#FFFFFF', short: 'MOV' },
+  { id: 'plan-movil', name: 'Plan móvil', bg: '#0D9488', fg: '#FFFFFF', short: 'MOV' },
   { id: 'administracion', name: 'Admin', bg: '#155E75', fg: '#FFFFFF', short: 'ADM' },
+];
+
+const WEEKDAYS = [
+  { id: 1, short: 'Lun', name: 'Lunes' },
+  { id: 2, short: 'Mar', name: 'Martes' },
+  { id: 3, short: 'Mié', name: 'Miércoles' },
+  { id: 4, short: 'Jue', name: 'Jueves' },
+  { id: 5, short: 'Vie', name: 'Viernes' },
+  { id: 6, short: 'Sáb', name: 'Sábado' },
+  { id: 7, short: 'Dom', name: 'Domingo' },
 ];
 
 const GOAL_IMAGES = [
@@ -50,7 +60,7 @@ const EXPENSE_STEPS_META = [
 function createInitialState() {
   return {
     step: 1,
-    // Paso 1: Salario
+    // Paso 1: Salario (sin calendario inline; se elige en ventana superpuesta)
     salary: 0,
     salaryDay: 30,
     // Paso 2: Alquiler
@@ -58,19 +68,17 @@ function createInitialState() {
     rentDay: 5,
     // Paso 3: Suscripciones [{ id, name, amount, day, bg, fg, short }]
     subscriptions: [],
-    editingSubId: null,
-    addingCustomSub: false,
-    // Paso 4: Transporte (moto) — ingreso semanal, mensual = semanal * 4.33
-    motoWeekly: 0,
-    motoDay: null,
+    // Paso 4: Transporte (moto) — primero valor, luego frecuencia (semanal x4.33 o mensual)
+    motoAmount: 0,
+    motoFrequency: 'weekly', // 'weekly' | 'monthly'
+    motoWeekday: 1, // 1=Lunes .. 7=Domingo (cuando es semanal)
+    motoDay: null, // 1..31 o null (cuando es mensual)
     // Paso 5: Alimentación
     foodAmount: 0,
     foodDay: null,
     // Paso 6: Servicios [{ id, name, amount, day, bg, fg, short }]
     services: [],
-    editingServiceId: null,
-    addingCustomService: false,
-    // Paso 7: Saldos iniciales (solo cuentas reales)
+    // Paso 7: Saldos iniciales (solo cuentas reales; TC por cupo total y disponible)
     nequiBalance: 0,
     bancolombiaBalance: 0,
     efectivoBalance: 0,
@@ -79,7 +87,8 @@ function createInitialState() {
     cdtTermMonths: '',
     cdtRate: '',
     cdtMaturityDate: '',
-    tcDebt: 0,
+    tcLimit: 0,
+    tcAvailable: 0,
     tcCutDay: 15,
     tcPayDay: 30,
     // Paso 9: Meta
@@ -89,13 +98,34 @@ function createInitialState() {
     goalImage: 'ahorro',
     // Paso 10: Propuestas
     selectedPlan: 'balanced',
-    julifor3dEstimate: '', // Opcional y editable; vacío = NO inventar valor
+    julifor3dEstimate: '',
+    // Ventana superpuesta activa: null | { type: 'salary-day'|'rent-day'|'food-day'|'moto-freq'|'catalog-item', ... }
+    modal: null,
   };
+}
+
+function getMotoMonthly(st) {
+  const val = Number(st.motoAmount) || 0;
+  if (val <= 0) return 0;
+  return st.motoFrequency === 'weekly' ? Math.round(val * 4.33) : val;
+}
+
+function getTcDebt(st) {
+  const limit = Number(st.tcLimit) || 0;
+  const avail = Number(st.tcAvailable) || 0;
+  if (limit <= 0 && avail <= 0) return 0;
+  return Math.max(0, limit - avail);
+}
+
+function isTcInvalid(st) {
+  const limit = Number(st.tcLimit) || 0;
+  const avail = Number(st.tcAvailable) || 0;
+  return avail > limit;
 }
 
 function getCategoryTotals(st) {
   const subsTotal = st.subscriptions.reduce((s, item) => s + (Number(item.amount) || 0), 0);
-  const motoMonthly = Math.round((Number(st.motoWeekly) || 0) * 4.33);
+  const motoMonthly = getMotoMonthly(st);
   const servicesTotal = st.services.reduce((s, item) => s + (Number(item.amount) || 0), 0);
   const totalExpenses = (Number(st.rentAmount) || 0) + subsTotal + motoMonthly + (Number(st.foodAmount) || 0) + servicesTotal;
   const remaining = (Number(st.salary) || 0) - totalExpenses;
@@ -119,6 +149,10 @@ function getSliderColor(amount) {
   if (amount < 8000000) return '#12919B';
   if (amount < 15000000) return '#2E8B57';
   return '#B87400';
+}
+
+function getWeekdayName(id) {
+  return WEEKDAYS.find((w) => w.id === id)?.name || 'Lunes';
 }
 
 function renderDayGrid(selectedDay, { optional = false, dataAttr = 'data-pick-day' } = {}) {
@@ -157,7 +191,6 @@ function renderProgressHeader(st) {
     `;
   }).join('');
 
-  // Anillo central restante actualizado en vivo
   const r = 62;
   const C = 2 * Math.PI * r;
   const base = Math.max(1, st.salary || 1);
@@ -290,6 +323,24 @@ export function mountOnboarding(hostEl, { onCompleted }) {
   const st = createInitialState();
   let isAnimatingSplash = false;
 
+  const triggerSalarySplashAndAdvance = () => {
+    isAnimatingSplash = true;
+    const circle = hostEl.querySelector('#ob-salary-circle');
+    const splash = hostEl.querySelector('#ob-splash-layer');
+    if (circle) {
+      circle.setAttribute('stroke', '#2E8B57');
+      circle.setAttribute('stroke-dashoffset', '0');
+    }
+    setTimeout(() => {
+      splash?.classList.add('is-bursting');
+    }, 300);
+    setTimeout(() => {
+      isAnimatingSplash = false;
+      st.step = 2;
+      render();
+    }, 900);
+  };
+
   const renderStep1 = () => {
     const hasSalary = st.salary > 0;
     const r = 96;
@@ -302,6 +353,7 @@ export function mountOnboarding(hostEl, { onCompleted }) {
       return `<span class="ob-splash-drop" style="--dx:${dx};--dy:${dy};"></span>`;
     }).join('');
 
+    // Regla 1: el anillo NO se llena mientras escribo (stroke-dashoffset permanece en C hasta Continuar)
     return `
       <div class="ob-step-anim" style="--active-cat-color:#2E8B57;">
         <div class="ob-emoji" aria-hidden="true">💵</div>
@@ -316,11 +368,11 @@ export function mountOnboarding(hostEl, { onCompleted }) {
               class="ob-salary-progress"
               cx="112" cy="112" r="${r}"
               fill="none"
-              stroke="${hasSalary ? '#2E8B57' : 'var(--ring-track)'}"
+              stroke="var(--ring-track)"
               stroke-width="18"
               stroke-linecap="round"
               stroke-dasharray="${C}"
-              stroke-dashoffset="${hasSalary ? C * 0.65 : C}"
+              stroke-dashoffset="${C}"
             />
           </svg>
           <div class="ob-salary-center">
@@ -335,8 +387,8 @@ export function mountOnboarding(hostEl, { onCompleted }) {
           </div>
         </div>
 
-        <div class="ob-expense-card">
-          <div style="font-size:0.8rem;font-weight:700;color:var(--text-secondary);text-align:center;">Monto mensual</div>
+        <div class="ob-expense-card" style="text-align:center;">
+          <div style="font-size:0.8rem;font-weight:700;color:var(--text-secondary);">Monto mensual</div>
           <div class="ob-money-input-wrap">
             <span id="ob-salary-prefix" class="ob-money-prefix ${hasSalary ? '' : 'ob-money-prefix--pale'}" style="color:${hasSalary ? '#2E8B57' : ''};">COP$</span>
             <input
@@ -349,9 +401,9 @@ export function mountOnboarding(hostEl, { onCompleted }) {
               value="${hasSalary ? formatNumberDots(st.salary) : ''}"
             />
           </div>
-
-          <div class="day-picker-title">¿Qué día del mes te pagan? (Día ${st.salaryDay})</div>
-          ${renderDayGrid(st.salaryDay, { optional: false, dataAttr: 'data-salary-day' })}
+          <button type="button" class="ob-modal-chip" data-open-modal="salary-day">
+            ${icon('calendar', { size: 14 })} Día de pago: Día ${st.salaryDay}
+          </button>
         </div>
       </div>
     `;
@@ -362,8 +414,8 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     return `
       <div class="ob-step-anim" style="--active-cat-color:#9B6B1E;">
         ${renderProgressHeader(st)}
-        <div class="ob-expense-card">
-          <div class="ob-expense-head">
+        <div class="ob-expense-card" style="text-align:center;">
+          <div class="ob-expense-head" style="text-align:left;">
             <div class="ob-expense-badge" style="background:#9B6B1E;">${icon('home', { size: 22 })}</div>
             <div>
               <div style="font-size:1.05rem;font-weight:900;">Alquiler</div>
@@ -384,35 +436,23 @@ export function mountOnboarding(hostEl, { onCompleted }) {
             />
           </div>
 
-          <div class="day-picker-title">¿Qué día del mes pagas el alquiler?</div>
-          ${renderDayGrid(st.rentDay, { optional: false, dataAttr: 'data-rent-day' })}
+          <button type="button" class="ob-modal-chip" data-open-modal="rent-day">
+            ${icon('calendar', { size: 14 })} Día de pago: Día ${st.rentDay}
+          </button>
         </div>
       </div>
     `;
   };
 
-  const renderCatalogExpenseStep = ({
-    color,
-    iconName,
-    title,
-    subtitle,
-    catalog,
-    items,
-    editingId,
-    addingCustom,
-    addBtnLabel,
-    kind,
-  }) => {
+  const renderCatalogExpenseStep = ({ color, iconName, title, subtitle, catalog, items, addBtnLabel, kind }) => {
     const total = items.reduce((s, x) => s + (Number(x.amount) || 0), 0);
-    const activeItem = editingId ? items.find((x) => x.id === editingId) : null;
-    const catalogMeta = editingId ? catalog.find((c) => c.id === editingId) : null;
 
     const tilesHtml = catalog
       .map((c) => {
         const added = items.find((x) => x.id === c.id);
         return `
-          <button type="button" class="catalog-tile ${added ? 'is-added' : ''}" data-cat-pick="${c.id}">
-            ${renderBrandBadge(c.name, { bg: c.bg, fg: c.fg, shortLabel: c.short, size: 38 })}
+          <button type="button" class="catalog-tile ${added ? 'is-added' : ''}" data-cat-pick="${c.id}" data-cat-kind="${kind}">
+            ${renderBrandBadge(c.name, { bg: c.bg, fg: c.fg, shortLabel: c.short, size: 42 })}
             <span class="catalog-tile__name">${c.name}</span>
             ${added ? `<span class="catalog-tile__val">${formatCompactCOP(added.amount)} · Día ${added.day}</span>` : ''}
           </button>
@@ -424,59 +464,14 @@ export function mountOnboarding(hostEl, { onCompleted }) {
       .filter((x) => !catalog.some((c) => c.id === x.id))
       .map(
         (x) => `
-        <button type="button" class="catalog-tile is-added" data-cat-pick="${x.id}">
-          ${renderBrandBadge(x.name, { bg: color, fg: '#FFFFFF', shortLabel: x.name.slice(0, 2).toUpperCase(), size: 38 })}
+        <button type="button" class="catalog-tile is-added" data-cat-pick="${x.id}" data-cat-kind="${kind}">
+          ${renderBrandBadge(x.name, { bg: color, fg: '#FFFFFF', shortLabel: x.name.slice(0, 2).toUpperCase(), size: 42 })}
           <span class="catalog-tile__name">${x.name}</span>
           <span class="catalog-tile__val">${formatCompactCOP(x.amount)} · Día ${x.day}</span>
         </button>
       `
       )
       .join('');
-
-    let editorHtml = '';
-    if (editingId || addingCustom) {
-      const itemName = activeItem?.name || catalogMeta?.name || '';
-      const itemAmt = activeItem?.amount || 0;
-      const itemDay = activeItem?.day || 15;
-      const hasAmt = itemAmt > 0;
-
-      editorHtml = `
-        <div class="card" style="border:2px solid ${color};margin-top:12px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-            <strong style="color:${color};">${addingCustom ? addBtnLabel : itemName}</strong>
-            <button type="button" class="icon-btn" style="width:32px;height:32px;" data-cat-editor-close>${icon('x', { size: 16 })}</button>
-          </div>
-          ${
-            addingCustom
-              ? `<div class="field"><label>Nombre</label><input id="ob-item-name" class="input" type="text" placeholder="Ej: HBO Max, Gym, Acueducto..." value="${itemName}" /></div>`
-              : ''
-          }
-          <div style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);">Monto mensual</div>
-          <div class="ob-money-input-wrap">
-            <span class="ob-money-prefix ${hasAmt ? '' : 'ob-money-prefix--pale'}" id="ob-item-prefix" style="color:${hasAmt ? color : ''};">COP$</span>
-            <input
-              id="ob-item-amount"
-              class="ob-money-input ${hasAmt ? '' : 'ob-money-input--pale'}"
-              style="color:${hasAmt ? color : ''};"
-              type="text"
-              inputmode="numeric"
-              placeholder="0"
-              value="${hasAmt ? formatNumberDots(itemAmt) : ''}"
-            />
-          </div>
-          <div class="day-picker-title">Día de pago (Día <span id="ob-item-day-label">${itemDay}</span>)</div>
-          ${renderDayGrid(itemDay, { optional: false, dataAttr: 'data-item-day' })}
-          <div class="quick-actions" style="margin-top:12px;margin-bottom:0;">
-            ${
-              activeItem
-                ? `<button type="button" class="btn btn--danger-outline" data-cat-item-remove="${activeItem.id}">Quitar</button>`
-                : `<button type="button" class="btn btn--soft" data-cat-editor-close>Cancelar</button>`
-            }
-            <button type="button" class="btn btn--primary" style="background:${color};" data-cat-item-save="${kind}">Guardar</button>
-          </div>
-        </div>
-      `;
-    }
 
     return `
       <div class="ob-step-anim" style="--active-cat-color:${color};">
@@ -496,30 +491,33 @@ export function mountOnboarding(hostEl, { onCompleted }) {
           <div class="catalog-grid">
             ${tilesHtml}
             ${customItemsHtml}
-            <button type="button" class="catalog-tile" data-cat-add-custom>
-              <span class="brand-badge" style="width:38px;height:38px;background:var(--surface-elevated);color:${color};border:1.5px dashed ${color};">+</span>
+            <button type="button" class="catalog-tile" data-cat-add-custom="${kind}">
+              <span class="brand-badge" style="width:42px;height:42px;background:var(--surface-elevated);color:${color};border:1.5px dashed ${color};">+</span>
               <span class="catalog-tile__name">${addBtnLabel}</span>
             </button>
           </div>
-
-          ${editorHtml}
         </div>
       </div>
     `;
   };
 
   const renderStep4Moto = () => {
-    const hasVal = st.motoWeekly > 0;
-    const monthlyCalc = Math.round(st.motoWeekly * 4.33);
+    const hasVal = st.motoAmount > 0;
+    const monthlyCalc = getMotoMonthly(st);
+    const freqSummary =
+      st.motoFrequency === 'weekly'
+        ? `Semanal · Cada ${getWeekdayName(st.motoWeekday)} (× 4,33 = ${formatCOP(monthlyCalc)}/mes)`
+        : `Mensual · ${st.motoDay ? `Día ${st.motoDay}` : 'Sin fecha fija'} (sin multiplicar)`;
+
     return `
       <div class="ob-step-anim" style="--active-cat-color:#2B60C9;">
         ${renderProgressHeader(st)}
-        <div class="ob-expense-card">
-          <div class="ob-expense-head">
+        <div class="ob-expense-card" style="text-align:center;">
+          <div class="ob-expense-head" style="text-align:left;">
             <div class="ob-expense-badge" style="background:#2B60C9;">${icon('bike', { size: 22 })}</div>
             <div>
               <div style="font-size:1.05rem;font-weight:900;">Transporte (moto)</div>
-              <div style="font-size:0.78rem;color:var(--text-muted);">Ingresa tu promedio SEMANAL</div>
+              <div style="font-size:0.78rem;color:var(--text-muted);">Primero ingresa el valor; luego elegirás si es semanal o mensual</div>
             </div>
           </div>
 
@@ -532,17 +530,20 @@ export function mountOnboarding(hostEl, { onCompleted }) {
               type="text"
               inputmode="numeric"
               placeholder="0"
-              value="${hasVal ? formatNumberDots(st.motoWeekly) : ''}"
+              value="${hasVal ? formatNumberDots(st.motoAmount) : ''}"
             />
           </div>
 
-          <div class="kpi-box" style="text-align:center;margin-bottom:10px;">
-            <div class="kpi-box__label">Equivalente mensual (semanal × 4,33)</div>
+          <div class="kpi-box" style="text-align:center;margin-bottom:8px;">
+            <div class="kpi-box__label" id="ob-moto-calc-label">
+              ${st.motoFrequency === 'weekly' ? 'Proyección mensual (valor × 4,33)' : 'Monto mensual (sin multiplicar)'}
+            </div>
             <div class="kpi-box__value" id="ob-moto-monthly" style="color:#2B60C9;">${formatCOP(monthlyCalc)}</div>
           </div>
 
-          <div class="day-picker-title">Día de referencia (opcional)</div>
-          ${renderDayGrid(st.motoDay, { optional: true, dataAttr: 'data-moto-day' })}
+          <button type="button" class="ob-modal-chip" data-open-modal="moto-freq">
+            ${icon('calendar', { size: 14 })} ${freqSummary}
+          </button>
         </div>
       </div>
     `;
@@ -553,8 +554,8 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     return `
       <div class="ob-step-anim" style="--active-cat-color:#DC6A26;">
         ${renderProgressHeader(st)}
-        <div class="ob-expense-card">
-          <div class="ob-expense-head">
+        <div class="ob-expense-card" style="text-align:center;">
+          <div class="ob-expense-head" style="text-align:left;">
             <div class="ob-expense-badge" style="background:#DC6A26;">${icon('utensils', { size: 22 })}</div>
             <div>
               <div style="font-size:1.05rem;font-weight:900;">Alimentación</div>
@@ -575,20 +576,23 @@ export function mountOnboarding(hostEl, { onCompleted }) {
             />
           </div>
 
-          <div class="day-picker-title">Día opcional de mercado/pago</div>
-          ${renderDayGrid(st.foodDay, { optional: true, dataAttr: 'data-food-day' })}
+          <button type="button" class="ob-modal-chip" data-open-modal="food-day">
+            ${icon('calendar', { size: 14 })} ${st.foodDay ? `Día ${st.foodDay}` : 'Sin fecha fija (opcional)'}
+          </button>
         </div>
       </div>
     `;
   };
 
   const renderStep7Balances = () => {
+    const tcDebt = getTcDebt(st);
+    const tcErr = isTcInvalid(st);
     const totalAssets =
       (Number(st.nequiBalance) || 0) +
       (Number(st.bancolombiaBalance) || 0) +
       (Number(st.efectivoBalance) || 0) +
       (st.cdtOpened ? Number(st.cdtAmount) || 0 : 0);
-    const netWorth = totalAssets - (Number(st.tcDebt) || 0);
+    const netWorth = totalAssets - tcDebt;
 
     return `
       <div class="ob-step-anim">
@@ -653,10 +657,28 @@ export function mountOnboarding(hostEl, { onCompleted }) {
 
         <div class="card">
           <div style="font-weight:800;font-size:0.95rem;margin-bottom:8px;">Tarjeta de crédito Banco de Bogotá</div>
-          <div class="field">
-            <label>Deuda actual (COP$ · resta al patrimonio)</label>
-            <input class="input" type="text" inputmode="numeric" data-bal="tcDebt" placeholder="0" value="${st.tcDebt ? formatNumberDots(st.tcDebt) : ''}" />
+          <div class="field-grid">
+            <div class="field">
+              <label>Cupo total (COP$)</label>
+              <input class="input" type="text" inputmode="numeric" data-bal="tcLimit" placeholder="0" value="${st.tcLimit ? formatNumberDots(st.tcLimit) : ''}" />
+            </div>
+            <div class="field">
+              <label>Cupo disponible (COP$)</label>
+              <input class="input" type="text" inputmode="numeric" data-bal="tcAvailable" placeholder="0" value="${st.tcAvailable ? formatNumberDots(st.tcAvailable) : ''}" />
+            </div>
           </div>
+
+          <div class="kpi-box" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">
+            <span class="kpi-box__label">Deuda calculada (total − disponible)</span>
+            <strong id="ob-tc-debt-live" style="font-size:1rem;color:${tcDebt > 0 ? 'var(--danger)' : 'var(--cat-income)'};font-variant-numeric:tabular-nums;">
+              ${formatCOP(tcDebt)}
+            </strong>
+          </div>
+
+          <div id="ob-tc-error" class="ob-error-box" style="display:${tcErr ? 'block' : 'none'};margin-bottom:10px;">
+            El cupo disponible no puede ser mayor que el cupo total.
+          </div>
+
           <div class="field-grid">
             <div class="field" style="margin-bottom:0;">
               <label>Día de corte (1-31)</label>
@@ -918,7 +940,7 @@ export function mountOnboarding(hostEl, { onCompleted }) {
 
     const liquidNow = (Number(st.nequiBalance) || 0) + (Number(st.bancolombiaBalance) || 0) + (Number(st.efectivoBalance) || 0);
     const cdtNow = st.cdtOpened ? Number(st.cdtAmount) || 0 : 0;
-    const debtNow = Number(st.tcDebt) || 0;
+    const debtNow = getTcDebt(st);
     const currentNet = liquidNow + cdtNow - debtNow;
 
     const horizonMonths = st.goalAmount > 0 && chosen?.monthsNeeded ? Math.min(60, chosen.monthsNeeded) : 12;
@@ -991,7 +1013,160 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     `;
   };
 
+  /**
+   * Renderiza la ventana superpuesta elegante para fechas, suscripciones/servicios y frecuencia de transporte.
+   */
+  const renderActiveModal = () => {
+    const m = st.modal;
+    if (!m) return '';
+
+    if (m.type === 'salary-day' || m.type === 'rent-day' || m.type === 'food-day') {
+      const cfg =
+        m.type === 'salary-day'
+          ? { title: '¿Qué día del mes te pagan?', color: '#2E8B57', selected: st.salaryDay, optional: false, amount: st.salary, label: 'Salario mensual' }
+          : m.type === 'rent-day'
+            ? { title: '¿Qué día del mes pagas el alquiler?', color: '#9B6B1E', selected: st.rentDay, optional: false, amount: st.rentAmount, label: 'Alquiler' }
+            : { title: '¿Qué día del mes? (opcional)', color: '#DC6A26', selected: st.foodDay, optional: true, amount: st.foodAmount, label: 'Alimentación' };
+
+      return `
+        <div class="ob-modal-backdrop" data-modal-close style="--active-cat-color:${cfg.color};">
+          <div class="ob-modal-card" data-modal-stop>
+            <div class="ob-modal-handle"></div>
+            <div class="ob-modal-head">
+              <div>
+                <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);">${cfg.label} · ${formatCOP(cfg.amount)}</div>
+                <div style="font-size:1.05rem;font-weight:900;">${cfg.title}</div>
+              </div>
+              <button type="button" class="icon-btn" data-modal-close aria-label="Cerrar">${icon('x', { size: 18 })}</button>
+            </div>
+            ${renderDayGrid(cfg.selected, { optional: cfg.optional, dataAttr: 'data-modal-day' })}
+            <button type="button" class="btn btn--primary btn--block" style="background:${cfg.color};margin-top:16px;" data-modal-confirm-day>
+              ${icon('check', { size: 18 })} ¡Listo!
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (m.type === 'moto-freq') {
+      const isWeekly = st.motoFrequency === 'weekly';
+      const monthlyVal = getMotoMonthly(st);
+      const weekdayBtns = WEEKDAYS.map(
+        (w) => `
+        <button type="button" class="weekday-pill ${st.motoWeekday === w.id ? 'is-selected' : ''}" data-modal-weekday="${w.id}">
+          ${w.short}
+        </button>
+      `
+      ).join('');
+
+      return `
+        <div class="ob-modal-backdrop" data-modal-close style="--active-cat-color:#2B60C9;">
+          <div class="ob-modal-card" data-modal-stop>
+            <div class="ob-modal-handle"></div>
+            <div class="ob-modal-head">
+              <div>
+                <div style="font-size:0.76rem;font-weight:700;color:var(--text-muted);">Transporte (moto) · ${formatCOP(st.motoAmount)}</div>
+                <div style="font-size:1.05rem;font-weight:900;">¿Con qué frecuencia pagas?</div>
+              </div>
+              <button type="button" class="icon-btn" data-modal-close aria-label="Cerrar">${icon('x', { size: 18 })}</button>
+            </div>
+
+            <div class="segmented segmented--two" style="margin-bottom:12px;">
+              <button type="button" class="segmented__btn ${isWeekly ? 'is-active' : ''}" data-modal-freq="weekly">Semanal</button>
+              <button type="button" class="segmented__btn ${!isWeekly ? 'is-active' : ''}" data-modal-freq="monthly">Mensual</button>
+            </div>
+
+            <div class="kpi-box" style="text-align:center;margin-bottom:12px;">
+              <div class="kpi-box__label">${isWeekly ? 'Total mensual (valor × 4,33)' : 'Total mensual (sin multiplicar)'}</div>
+              <div class="kpi-box__value" style="color:#2B60C9;">${formatCOP(monthlyVal)}</div>
+            </div>
+
+            ${
+              isWeekly
+                ? `
+              <div class="day-picker-title">¿Qué día de la semana suele ser?</div>
+              <div class="weekday-grid">${weekdayBtns}</div>
+            `
+                : `
+              <div class="day-picker-title">¿Qué día del mes? (opcional)</div>
+              ${renderDayGrid(st.motoDay, { optional: true, dataAttr: 'data-modal-moto-day' })}
+            `
+            }
+
+            <button type="button" class="btn btn--primary btn--block" style="background:#2B60C9;margin-top:16px;" data-modal-confirm-moto>
+              ${icon('check', { size: 18 })} Confirmar transporte
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (m.type === 'catalog-item') {
+      const isSub = m.kind === 'sub';
+      const color = isSub ? '#7B4FD4' : '#12919B';
+      const hasAmt = (m.draftAmount || 0) > 0;
+      const badge = m.isCustom
+        ? `<span class="brand-badge" style="width:38px;height:38px;background:${color};color:#fff;">+</span>`
+        : renderBrandBadge(m.draftName, { bg: m.bg || color, fg: m.fg || '#FFFFFF', shortLabel: m.short || '', size: 38 });
+
+      return `
+        <div class="ob-modal-backdrop" data-modal-close style="--active-cat-color:${color};">
+          <div class="ob-modal-card" data-modal-stop>
+            <div class="ob-modal-handle"></div>
+            <div class="ob-modal-head">
+              <div style="display:flex;align-items:center;gap:10px;">
+                ${badge}
+                <div>
+                  <div style="font-size:1.05rem;font-weight:900;">${m.isCustom ? (isSub ? 'Nueva suscripción' : 'Nuevo servicio') : m.draftName}</div>
+                  <div style="font-size:0.76rem;color:var(--text-muted);">Valor mensual y día de pago</div>
+                </div>
+              </div>
+              <button type="button" class="icon-btn" data-modal-close aria-label="Cerrar">${icon('x', { size: 18 })}</button>
+            </div>
+
+            ${
+              m.isCustom
+                ? `<div class="field"><label>Nombre</label><input id="ob-modal-item-name" class="input" type="text" placeholder="${isSub ? 'Ej: HBO Max, Crunchyroll...' : 'Ej: Parabólica, Seguro...'}" value="${m.draftName || ''}" /></div>`
+                : ''
+            }
+
+            <div style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);text-align:center;">Monto mensual</div>
+            <div class="ob-money-input-wrap">
+              <span id="ob-modal-amt-prefix" class="ob-money-prefix ${hasAmt ? '' : 'ob-money-prefix--pale'}" style="color:${hasAmt ? color : ''};">COP$</span>
+              <input
+                id="ob-modal-item-amt"
+                class="ob-money-input ${hasAmt ? '' : 'ob-money-input--pale'}"
+                style="color:${hasAmt ? color : ''};"
+                type="text"
+                inputmode="numeric"
+                placeholder="0"
+                value="${hasAmt ? formatNumberDots(m.draftAmount) : ''}"
+              />
+            </div>
+
+            <div class="day-picker-title">¿Qué día del mes se cobra? (Día ${m.draftDay})</div>
+            ${renderDayGrid(m.draftDay, { optional: false, dataAttr: 'data-modal-item-day' })}
+
+            <div class="quick-actions" style="margin-top:16px;margin-bottom:0;">
+              ${
+                m.existingId
+                  ? `<button type="button" class="btn btn--danger-outline" data-modal-item-remove>Quitar</button>`
+                  : `<button type="button" class="btn btn--soft" data-modal-close>Cancelar</button>`
+              }
+              <button type="button" class="btn btn--primary" style="background:${color};" data-modal-item-save>
+                ${icon('check', { size: 17 })} Guardar
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    return '';
+  };
+
   const persistAndFinish = async () => {
+    const tcDebt = getTcDebt(st);
     const accounts = [
       {
         id: 'acc_nequi',
@@ -1037,8 +1212,8 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         id: 'acc_tc_bogota',
         name: 'Banco de Bogotá',
         type: 'credit_card',
-        // La deuda se guarda negativa para que SUM(balance) sea siempre el patrimonio neto exacto
-        balance: -Math.abs(Math.round(st.tcDebt || 0)),
+        balance: -Math.abs(Math.round(tcDebt)),
+        credit_limit: Math.round(st.tcLimit || 0),
         tag: 'T. Crédito',
         color: '#1B4FD8',
         gradient: 'linear-gradient(135deg, #0A2563 0%, #1B4FD8 75%, #E11D48 150%)',
@@ -1085,16 +1260,18 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         });
       }
     }
-    if (st.motoWeekly > 0) {
+    if (st.motoAmount > 0) {
+      const isWeekly = st.motoFrequency === 'weekly';
       plannedItems.push({
         id: 'plan_transport_moto',
         name: 'Transporte (moto)',
         category_id: 'transport',
         type: 'expense',
-        amount: Math.round(st.motoWeekly * 4.33),
-        frequency: 'weekly',
-        weekly_base: st.motoWeekly,
-        pay_day: st.motoDay,
+        amount: getMotoMonthly(st),
+        frequency: isWeekly ? 'weekly' : 'monthly',
+        weekly_base: isWeekly ? st.motoAmount : null,
+        pay_day: isWeekly ? null : st.motoDay,
+        weekday: isWeekly ? st.motoWeekday : null,
       });
     }
     if (st.foodAmount > 0) {
@@ -1169,11 +1346,9 @@ export function mountOnboarding(hostEl, { onCompleted }) {
           color: '#7B4FD4',
           iconName: 'tv',
           title: 'Suscripciones',
-          subtitle: 'Toca cada servicio para ingresar monto y día',
+          subtitle: 'Toca cada suscripción para ingresar valor y día',
           catalog: SUBSCRIPTION_CATALOG,
           items: st.subscriptions,
-          editingId: st.editingSubId,
-          addingCustom: st.addingCustomSub,
           addBtnLabel: 'Otra',
           kind: 'sub',
         });
@@ -1189,11 +1364,9 @@ export function mountOnboarding(hostEl, { onCompleted }) {
           color: '#12919B',
           iconName: 'zap',
           title: 'Servicios',
-          subtitle: 'Gas y otros servicios con su día de pago',
+          subtitle: 'Gas, plan móvil y otros servicios con día de pago',
           catalog: SERVICES_CATALOG,
           items: st.services,
-          editingId: st.editingServiceId,
-          addingCustom: st.addingCustomService,
           addBtnLabel: 'Otro',
           kind: 'srv',
         });
@@ -1217,7 +1390,6 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     }
 
     const showBack = st.step > 1;
-    // Después del salario (pasos 2 a 10) mostrar botón Omitir
     const showSkip = st.step >= 2 && st.step <= 10;
     const btnColor =
       st.step === 1
@@ -1251,6 +1423,7 @@ export function mountOnboarding(hostEl, { onCompleted }) {
             ${st.step === 11 ? 'Continuar a Movimientos' : 'Continuar'}
           </button>
         </div>
+        ${renderActiveModal()}
       </div>
     `;
 
@@ -1261,10 +1434,11 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     // Regresar
     hostEl.querySelector('[data-ob-back]')?.addEventListener('click', () => {
       if (isAnimatingSplash || st.step <= 1) return;
-      st.editingSubId = null;
-      st.addingCustomSub = false;
-      st.editingServiceId = null;
-      st.addingCustomService = false;
+      if (st.modal) {
+        st.modal = null;
+        render();
+        return;
+      }
       st.step -= 1;
       render();
     });
@@ -1273,16 +1447,21 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     hostEl.querySelector('[data-ob-skip]')?.addEventListener('click', () => {
       if (st.step === 2) st.rentAmount = 0;
       if (st.step === 3) st.subscriptions = [];
-      if (st.step === 4) st.motoWeekly = 0;
+      if (st.step === 4) st.motoAmount = 0;
       if (st.step === 5) st.foodAmount = 0;
       if (st.step === 6) st.services = [];
       if (st.step === 9) st.goalAmount = 0;
-      st.editingSubId = null;
-      st.addingCustomSub = false;
-      st.editingServiceId = null;
-      st.addingCustomService = false;
+      st.modal = null;
       st.step = Math.min(11, st.step + 1);
       render();
+    });
+
+    // Abrir ventana superpuesta desde chip
+    hostEl.querySelectorAll('[data-open-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        st.modal = { type: btn.dataset.openModal, advanceOnConfirm: false };
+        render();
+      });
     });
 
     // Continuar
@@ -1295,22 +1474,32 @@ export function mountOnboarding(hostEl, { onCompleted }) {
           hostEl.querySelector('#ob-salary-input')?.focus();
           return;
         }
-        // Animación de anillo llenándose de verde + efecto de salpicadura
-        isAnimatingSplash = true;
-        const circle = hostEl.querySelector('#ob-salary-circle');
-        const splash = hostEl.querySelector('#ob-splash-layer');
-        if (circle) {
-          circle.setAttribute('stroke', '#2E8B57');
-          circle.setAttribute('stroke-dashoffset', '0');
-        }
-        setTimeout(() => {
-          splash?.classList.add('is-bursting');
-        }, 280);
-        setTimeout(() => {
-          isAnimatingSplash = false;
-          st.step = 2;
-          render();
-        }, 880);
+        // Abre primero la ventana superpuesta para confirmar el día de pago y luego anima el anillo + salpicadura
+        st.modal = { type: 'salary-day', advanceOnConfirm: true };
+        render();
+        return;
+      }
+
+      if (st.step === 2 && st.rentAmount > 0) {
+        st.modal = { type: 'rent-day', advanceOnConfirm: true };
+        render();
+        return;
+      }
+
+      if (st.step === 4 && st.motoAmount > 0) {
+        st.modal = { type: 'moto-freq', advanceOnConfirm: true };
+        render();
+        return;
+      }
+
+      if (st.step === 5 && st.foodAmount > 0) {
+        st.modal = { type: 'food-day', advanceOnConfirm: true };
+        render();
+        return;
+      }
+
+      if (st.step === 7 && isTcInvalid(st)) {
+        showToast('El cupo disponible no puede ser mayor que el cupo total');
         return;
       }
 
@@ -1319,22 +1508,157 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         return;
       }
 
-      st.editingSubId = null;
-      st.addingCustomSub = false;
-      st.editingServiceId = null;
-      st.addingCustomService = false;
+      st.modal = null;
       st.step += 1;
       render();
     });
 
-    // --- Eventos específicos por paso ---
+    // --- Eventos de ventanas superpuestas ---
+    if (st.modal) {
+      hostEl.querySelectorAll('[data-modal-close]').forEach((el) => {
+        el.addEventListener('click', () => {
+          st.modal = null;
+          render();
+        });
+      });
+      hostEl.querySelector('[data-modal-stop]')?.addEventListener('click', (e) => e.stopPropagation());
+
+      // Calendarios superpuestos (Salario, Alquiler, Alimentación)
+      hostEl.querySelectorAll('[data-modal-day]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = btn.dataset.modalDay === 'none' ? null : Number(btn.dataset.modalDay);
+          if (st.modal.type === 'salary-day') st.salaryDay = val || 30;
+          if (st.modal.type === 'rent-day') st.rentDay = val || 5;
+          if (st.modal.type === 'food-day') st.foodDay = val;
+          render();
+        });
+      });
+
+      hostEl.querySelector('[data-modal-confirm-day]')?.addEventListener('click', () => {
+        const { type, advanceOnConfirm } = st.modal;
+        st.modal = null;
+        if (type === 'salary-day' && advanceOnConfirm) {
+          render();
+          requestAnimationFrame(() => triggerSalarySplashAndAdvance());
+          return;
+        }
+        if (advanceOnConfirm) {
+          st.step += 1;
+        }
+        render();
+      });
+
+      // Ventana superpuesta de Frecuencia Transporte (Semanal / Mensual)
+      hostEl.querySelectorAll('[data-modal-freq]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          st.motoFrequency = btn.dataset.modalFreq;
+          render();
+        });
+      });
+
+      hostEl.querySelectorAll('[data-modal-weekday]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          st.motoWeekday = Number(btn.dataset.modalWeekday);
+          render();
+        });
+      });
+
+      hostEl.querySelectorAll('[data-modal-moto-day]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          st.motoDay = btn.dataset.modalMotoDay === 'none' ? null : Number(btn.dataset.modalMotoDay);
+          render();
+        });
+      });
+
+      hostEl.querySelector('[data-modal-confirm-moto]')?.addEventListener('click', () => {
+        const advance = st.modal?.advanceOnConfirm;
+        st.modal = null;
+        if (advance) st.step = 5;
+        render();
+      });
+
+      // Ventana superpuesta de Suscripción o Servicio
+      if (st.modal.type === 'catalog-item') {
+        const isSub = st.modal.kind === 'sub';
+        const color = isSub ? '#7B4FD4' : '#12919B';
+        const list = isSub ? st.subscriptions : st.services;
+
+        const nameInp = hostEl.querySelector('#ob-modal-item-name');
+        nameInp?.addEventListener('input', () => {
+          st.modal.draftName = nameInp.value;
+        });
+
+        const amtInp = hostEl.querySelector('#ob-modal-item-amt');
+        const amtPre = hostEl.querySelector('#ob-modal-amt-prefix');
+        amtInp?.addEventListener('input', () => {
+          const val = parseMoneyInput(amtInp.value);
+          st.modal.draftAmount = val;
+          amtInp.value = val > 0 ? formatNumberDots(val) : '';
+          const active = val > 0;
+          amtInp.classList.toggle('ob-money-input--pale', !active);
+          amtPre?.classList.toggle('ob-money-prefix--pale', !active);
+          amtInp.style.color = active ? color : '';
+          if (amtPre) amtPre.style.color = active ? color : '';
+        });
+
+        hostEl.querySelectorAll('[data-modal-item-day]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            st.modal.draftDay = Number(btn.dataset.modalItemDay);
+            render();
+          });
+        });
+
+        hostEl.querySelector('[data-modal-item-remove]')?.addEventListener('click', () => {
+          const idx = list.findIndex((x) => x.id === st.modal.existingId);
+          if (idx >= 0) list.splice(idx, 1);
+          st.modal = null;
+          render();
+        });
+
+        hostEl.querySelector('[data-modal-item-save]')?.addEventListener('click', () => {
+          const amount = Number(st.modal.draftAmount) || 0;
+          const name = (st.modal.draftName || '').trim();
+          if (!name) {
+            showToast('Escribe un nombre para guardarlo');
+            return;
+          }
+          if (amount <= 0) {
+            showToast('Ingresa un monto mayor a COP$0');
+            return;
+          }
+
+          if (st.modal.existingId) {
+            const existing = list.find((x) => x.id === st.modal.existingId);
+            if (existing) {
+              existing.name = name;
+              existing.amount = amount;
+              existing.day = st.modal.draftDay;
+            }
+          } else {
+            list.push({
+              id: st.modal.catalogId || `custom_${Date.now()}`,
+              name,
+              amount,
+              day: st.modal.draftDay,
+              bg: st.modal.bg || color,
+              fg: st.modal.fg || '#FFFFFF',
+              short: st.modal.short || name.slice(0, 2).toUpperCase(),
+            });
+          }
+
+          st.modal = null;
+          render();
+        });
+      }
+    }
+
+    // --- Eventos por paso ---
     if (st.step === 1) {
       const inp = hostEl.querySelector('#ob-salary-input');
       const prefix = hostEl.querySelector('#ob-salary-prefix');
       const ringText = hostEl.querySelector('#ob-salary-ring-text');
-      const circle = hostEl.querySelector('#ob-salary-circle');
-      const C = 2 * Math.PI * 96;
 
+      // Regla 1: el anillo NO se llena mientras escribo; solo cambia el texto a verde
       inp?.addEventListener('input', () => {
         st.salary = parseMoneyInput(inp.value);
         inp.value = st.salary > 0 ? formatNumberDots(st.salary) : '';
@@ -1347,17 +1671,6 @@ export function mountOnboarding(hostEl, { onCompleted }) {
           ringText.textContent = formatCOP(st.salary);
           ringText.className = `ob-money-display ${active ? 'ob-money-display--green' : 'ob-money-display--pale'}`;
         }
-        if (circle) {
-          circle.setAttribute('stroke', active ? '#2E8B57' : 'var(--ring-track)');
-          circle.setAttribute('stroke-dashoffset', String(active ? C * 0.65 : C));
-        }
-      });
-
-      hostEl.querySelectorAll('[data-salary-day]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          st.salaryDay = Number(btn.dataset.salaryDay);
-          render();
-        });
       });
     }
 
@@ -1374,134 +1687,49 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         if (prefix) prefix.style.color = active ? '#9B6B1E' : '';
         updateLiveRingDOM(hostEl, st);
       });
-      hostEl.querySelectorAll('[data-rent-day]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          st.rentDay = Number(btn.dataset.rentDay);
-          render();
-        });
-      });
     }
 
     if (st.step === 3 || st.step === 6) {
       const isSub = st.step === 3;
       const list = isSub ? st.subscriptions : st.services;
       const catalog = isSub ? SUBSCRIPTION_CATALOG : SERVICES_CATALOG;
-      const catColor = isSub ? '#7B4FD4' : '#12919B';
-
-      let tempDay = 15;
-      const curEditId = isSub ? st.editingSubId : st.editingServiceId;
-      if (curEditId) {
-        const existing = list.find((x) => x.id === curEditId);
-        if (existing) tempDay = existing.day;
-      }
 
       hostEl.querySelectorAll('[data-cat-pick]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          if (isSub) {
-            st.editingSubId = btn.dataset.catPick;
-            st.addingCustomSub = false;
-          } else {
-            st.editingServiceId = btn.dataset.catPick;
-            st.addingCustomService = false;
-          }
+          const pickId = btn.dataset.catPick;
+          const existing = list.find((x) => x.id === pickId);
+          const meta = catalog.find((c) => c.id === pickId);
+          st.modal = {
+            type: 'catalog-item',
+            kind: isSub ? 'sub' : 'srv',
+            isCustom: !meta,
+            catalogId: meta?.id || null,
+            existingId: existing?.id || null,
+            draftName: existing?.name || meta?.name || '',
+            draftAmount: existing?.amount || 0,
+            draftDay: existing?.day || 15,
+            bg: meta?.bg || existing?.bg,
+            fg: meta?.fg || existing?.fg,
+            short: meta?.short || existing?.short,
+          };
           render();
+          setTimeout(() => hostEl.querySelector('#ob-modal-item-amt')?.focus(), 80);
         });
       });
 
       hostEl.querySelector('[data-cat-add-custom]')?.addEventListener('click', () => {
-        if (isSub) {
-          st.editingSubId = null;
-          st.addingCustomSub = true;
-        } else {
-          st.editingServiceId = null;
-          st.addingCustomService = true;
-        }
+        st.modal = {
+          type: 'catalog-item',
+          kind: isSub ? 'sub' : 'srv',
+          isCustom: true,
+          catalogId: null,
+          existingId: null,
+          draftName: '',
+          draftAmount: 0,
+          draftDay: 15,
+        };
         render();
-      });
-
-      hostEl.querySelectorAll('[data-cat-editor-close]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          if (isSub) {
-            st.editingSubId = null;
-            st.addingCustomSub = false;
-          } else {
-            st.editingServiceId = null;
-            st.addingCustomService = false;
-          }
-          render();
-        });
-      });
-
-      const amtInput = hostEl.querySelector('#ob-item-amount');
-      const amtPrefix = hostEl.querySelector('#ob-item-prefix');
-      amtInput?.addEventListener('input', () => {
-        const val = parseMoneyInput(amtInput.value);
-        amtInput.value = val > 0 ? formatNumberDots(val) : '';
-        const active = val > 0;
-        amtInput.classList.toggle('ob-money-input--pale', !active);
-        amtPrefix?.classList.toggle('ob-money-prefix--pale', !active);
-        amtInput.style.color = active ? catColor : '';
-        if (amtPrefix) amtPrefix.style.color = active ? catColor : '';
-      });
-
-      hostEl.querySelectorAll('[data-item-day]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          tempDay = Number(btn.dataset.itemDay);
-          hostEl.querySelectorAll('[data-item-day]').forEach((b) => b.classList.remove('is-selected'));
-          btn.classList.add('is-selected');
-          const lbl = hostEl.querySelector('#ob-item-day-label');
-          if (lbl) lbl.textContent = String(tempDay);
-        });
-      });
-
-      hostEl.querySelector('[data-cat-item-remove]')?.addEventListener('click', (e) => {
-        const removeId = e.currentTarget.dataset.catItemRemove;
-        const idx = list.findIndex((x) => x.id === removeId);
-        if (idx >= 0) list.splice(idx, 1);
-        if (isSub) st.editingSubId = null;
-        else st.editingServiceId = null;
-        render();
-      });
-
-      hostEl.querySelector('[data-cat-item-save]')?.addEventListener('click', () => {
-        const amount = parseMoneyInput(hostEl.querySelector('#ob-item-amount')?.value);
-        if (amount <= 0) {
-          showToast('Ingresa un monto mayor a COP$0');
-          return;
-        }
-        const isCustom = isSub ? st.addingCustomSub : st.addingCustomService;
-        if (isCustom) {
-          const customName = (hostEl.querySelector('#ob-item-name')?.value || '').trim();
-          if (!customName) {
-            showToast('Escribe un nombre para agregarlo');
-            return;
-          }
-          list.push({
-            id: `custom_${Date.now()}`,
-            name: customName,
-            amount,
-            day: tempDay,
-            bg: catColor,
-            fg: '#FFFFFF',
-            short: customName.slice(0, 2).toUpperCase(),
-          });
-          if (isSub) st.addingCustomSub = false;
-          else st.addingCustomService = false;
-        } else if (curEditId) {
-          const existing = list.find((x) => x.id === curEditId);
-          if (existing) {
-            existing.amount = amount;
-            existing.day = tempDay;
-          } else {
-            const meta = catalog.find((c) => c.id === curEditId);
-            if (meta) {
-              list.push({ ...meta, amount, day: tempDay });
-            }
-          }
-          if (isSub) st.editingSubId = null;
-          else st.editingServiceId = null;
-        }
-        render();
+        setTimeout(() => hostEl.querySelector('#ob-modal-item-name')?.focus(), 80);
       });
     }
 
@@ -1510,21 +1738,15 @@ export function mountOnboarding(hostEl, { onCompleted }) {
       const prefix = hostEl.querySelector('#ob-moto-prefix');
       const outMonthly = hostEl.querySelector('#ob-moto-monthly');
       inp?.addEventListener('input', () => {
-        st.motoWeekly = parseMoneyInput(inp.value);
-        inp.value = st.motoWeekly > 0 ? formatNumberDots(st.motoWeekly) : '';
-        const active = st.motoWeekly > 0;
+        st.motoAmount = parseMoneyInput(inp.value);
+        inp.value = st.motoAmount > 0 ? formatNumberDots(st.motoAmount) : '';
+        const active = st.motoAmount > 0;
         inp.classList.toggle('ob-money-input--pale', !active);
         prefix?.classList.toggle('ob-money-prefix--pale', !active);
         inp.style.color = active ? '#2B60C9' : '';
         if (prefix) prefix.style.color = active ? '#2B60C9' : '';
-        if (outMonthly) outMonthly.textContent = formatCOP(Math.round(st.motoWeekly * 4.33));
+        if (outMonthly) outMonthly.textContent = formatCOP(getMotoMonthly(st));
         updateLiveRingDOM(hostEl, st);
-      });
-      hostEl.querySelectorAll('[data-moto-day]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          st.motoDay = btn.dataset.motoDay === 'none' ? null : Number(btn.dataset.motoDay);
-          render();
-        });
       });
     }
 
@@ -1541,24 +1763,31 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         if (prefix) prefix.style.color = active ? '#DC6A26' : '';
         updateLiveRingDOM(hostEl, st);
       });
-      hostEl.querySelectorAll('[data-food-day]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          st.foodDay = btn.dataset.foodDay === 'none' ? null : Number(btn.dataset.foodDay);
-          render();
-        });
-      });
     }
 
     if (st.step === 7) {
-      const updateNetWorth = () => {
+      const updateBalancesUI = () => {
+        const debt = getTcDebt(st);
+        const invalid = isTcInvalid(st);
         const total =
           (Number(st.nequiBalance) || 0) +
           (Number(st.bancolombiaBalance) || 0) +
           (Number(st.efectivoBalance) || 0) +
           (st.cdtOpened ? Number(st.cdtAmount) || 0 : 0) -
-          (Number(st.tcDebt) || 0);
-        const el = hostEl.querySelector('#ob-net-worth-live');
-        if (el) el.textContent = formatCOP(total);
+          debt;
+
+        const netEl = hostEl.querySelector('#ob-net-worth-live');
+        const debtEl = hostEl.querySelector('#ob-tc-debt-live');
+        const errEl = hostEl.querySelector('#ob-tc-error');
+        const contBtn = hostEl.querySelector('#ob-continue-btn');
+
+        if (netEl) netEl.textContent = formatCOP(total);
+        if (debtEl) {
+          debtEl.textContent = formatCOP(debt);
+          debtEl.style.color = debt > 0 ? 'var(--danger)' : 'var(--cat-income)';
+        }
+        if (errEl) errEl.style.display = invalid ? 'block' : 'none';
+        if (contBtn) contBtn.style.opacity = invalid ? '0.5' : '1';
       };
 
       hostEl.querySelectorAll('[data-bal]').forEach((inp) => {
@@ -1566,7 +1795,7 @@ export function mountOnboarding(hostEl, { onCompleted }) {
           const val = parseMoneyInput(inp.value);
           st[inp.dataset.bal] = val;
           inp.value = val > 0 ? formatNumberDots(val) : '';
-          updateNetWorth();
+          updateBalancesUI();
         });
       });
 
@@ -1680,7 +1909,6 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         if (val > 0) st.selectedPlan = 'julifor3d';
         else if (st.selectedPlan === 'julifor3d') st.selectedPlan = 'balanced';
         render();
-        // Restaurar foco tras re-render
         const nextInp = hostEl.querySelector('#ob-j3d-estimate');
         if (nextInp) {
           nextInp.focus();

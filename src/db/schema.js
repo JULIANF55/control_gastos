@@ -129,4 +129,10 @@ export const MIGRATIONS = [
       );`,
     ],
   },
+  {
+    version: 2,
+    statements: [
+      `ALTER TABLE planned_items ADD COLUMN weekday INTEGER;`,
+    ],
+  },
 ];
