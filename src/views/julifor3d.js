@@ -4,6 +4,7 @@ import {
   formatNumberDots,
   parseMoneyInput,
   getMonthShortLabel,
+  shiftMonth,
   formatFullDateISO,
   getTodayISO,
 } from '../utils/format.js';
@@ -13,12 +14,28 @@ import {
   getProducts3D,
   deleteProduct3D,
   addTransaction,
+  updateTransaction,
   deleteTransaction,
 } from '../db/database.js';
 import { showToast } from '../components/toast.js';
 
-function openBusinessTxModal(overlayRoot, { type, accounts, defaultNote = '', defaultAmount = 0, onSaved, setCloseOverlay }) {
-  const isSale = type === 'income';
+const nowInit = new Date();
+const j3dState = {
+  year: nowInit.getFullYear(),
+  month: nowInit.getMonth(),
+};
+
+function openBusinessTxModal(overlayRoot, {
+  type,
+  existingTx = null,
+  accounts,
+  defaultNote = '',
+  defaultAmount = 0,
+  onSaved,
+  setCloseOverlay,
+}) {
+  const txType = existingTx ? existingTx.type : type;
+  const isSale = txType === 'income';
   const validAccounts = accounts.filter((a) =>
     isSale ? a.type !== 'credit_card' && a.type !== 'cdt' : a.type !== 'cdt'
   );
@@ -38,18 +55,23 @@ function openBusinessTxModal(overlayRoot, { type, accounts, defaultNote = '', de
   setCloseOverlay?.(close);
 
   const today = getTodayISO();
+  const initAmt = existingTx ? Math.abs(existingTx.amount) : defaultAmount;
+  const initAcc = existingTx?.account_id || validAccounts[0].id;
+  const initDate = existingTx?.date || today;
+  const initNote = existingTx?.note || defaultNote;
+  const initCat = existingTx?.category_id || (isSale ? 'j3d_sale' : 'j3d_filament');
 
   overlayRoot.innerHTML = `
     <div class="sheet-backdrop" data-j3d-close>
       <div class="sheet" data-j3d-stop>
         <div class="sheet-header">
-          <h2 class="sheet-title">${isSale ? 'Nueva venta · Julifor3D' : 'Nuevo gasto · Julifor3D'}</h2>
+          <h2 class="sheet-title">${existingTx ? 'Editar movimiento · Julifor3D' : isSale ? 'Nueva venta · Julifor3D' : 'Nuevo gasto · Julifor3D'}</h2>
           <button class="icon-btn" data-j3d-close aria-label="Cerrar">${icon('x', { size: 18 })}</button>
         </div>
 
         <div class="field">
           <label>Valor (COP$)</label>
-          <input id="j3d-amt" class="input" type="text" inputmode="numeric" placeholder="0" value="${defaultAmount > 0 ? formatNumberDots(defaultAmount) : ''}" />
+          <input id="j3d-amt" class="input" type="text" inputmode="numeric" placeholder="0" value="${initAmt > 0 ? formatNumberDots(initAmt) : ''}" />
         </div>
 
         ${
@@ -58,8 +80,8 @@ function openBusinessTxModal(overlayRoot, { type, accounts, defaultNote = '', de
           <div class="field">
             <label>Categoría</label>
             <select id="j3d-cat" class="input">
-              <option value="j3d_filament">Filamento</option>
-              <option value="j3d_supplies">Insumos 3D</option>
+              <option value="j3d_filament" ${initCat === 'j3d_filament' ? 'selected' : ''}>Filamento</option>
+              <option value="j3d_supplies" ${initCat === 'j3d_supplies' ? 'selected' : ''}>Insumos 3D</option>
             </select>
           </div>
         `
@@ -69,22 +91,26 @@ function openBusinessTxModal(overlayRoot, { type, accounts, defaultNote = '', de
         <div class="field">
           <label>${isSale ? 'Cuenta real donde entró el dinero' : 'Cuenta con la que pagaste'}</label>
           <select id="j3d-acc" class="input">
-            ${validAccounts.map((a) => `<option value="${a.id}">${a.name} (${formatCOP(a.balance)})</option>`).join('')}
+            ${validAccounts.map((a) => `<option value="${a.id}" ${a.id === initAcc ? 'selected' : ''}>${a.name}${a.type === 'credit_card' ? ' (Tarjeta · aumenta deuda)' : ` (${formatCOP(a.balance)})`}</option>`).join('')}
           </select>
         </div>
 
         <div class="field">
           <label>Fecha</label>
-          <input id="j3d-date" class="input" type="date" value="${today}" />
+          <input id="j3d-date" class="input" type="date" value="${initDate}" />
         </div>
 
         <div class="field">
           <label>Descripción</label>
-          <input id="j3d-note" class="input" type="text" placeholder="${isSale ? 'Ej: Figura articulada...' : 'Ej: PLA+ 1kg negro...'}" value="${defaultNote.replace(/"/g, '&quot;')}" />
+          <input id="j3d-note" class="input" type="text" placeholder="${isSale ? 'Ej: Figura articulada...' : 'Ej: PLA+ 1kg negro...'}" value="${initNote.replace(/"/g, '&quot;')}" />
         </div>
 
         <div class="quick-actions" style="margin-bottom:0;margin-top:12px;">
-          <button class="btn btn--soft" data-j3d-close>Cancelar</button>
+          ${
+            existingTx
+              ? `<button class="btn btn--danger-outline" id="j3d-del">${icon('trash', { size: 16 })} Borrar</button>`
+              : `<button class="btn btn--soft" data-j3d-close>Cancelar</button>`
+          }
           <button class="btn ${isSale ? 'btn--income' : 'btn--primary'}" id="j3d-save">${icon('check', { size: 17 })} Guardar</button>
         </div>
       </div>
@@ -100,6 +126,14 @@ function openBusinessTxModal(overlayRoot, { type, accounts, defaultNote = '', de
     amtInp.value = v > 0 ? formatNumberDots(v) : '';
   });
 
+  overlayRoot.querySelector('#j3d-del')?.addEventListener('click', async () => {
+    if (!existingTx) return;
+    await deleteTransaction(existingTx.id);
+    close();
+    showToast('Movimiento borrado y saldo actualizado');
+    await onSaved?.();
+  });
+
   overlayRoot.querySelector('#j3d-save')?.addEventListener('click', async () => {
     const amt = parseMoneyInput(amtInp?.value);
     if (amt <= 0) {
@@ -111,8 +145,23 @@ function openBusinessTxModal(overlayRoot, { type, accounts, defaultNote = '', de
     const dateVal = overlayRoot.querySelector('#j3d-date')?.value || today;
     const noteVal = (overlayRoot.querySelector('#j3d-note')?.value || '').trim() || (isSale ? 'Venta 3D' : 'Insumo 3D');
 
+    if (existingTx) {
+      await updateTransaction(existingTx.id, {
+        type: txType,
+        amount: amt,
+        category_id: catId,
+        account_id: accId,
+        date: dateVal,
+        note: noteVal,
+      });
+      close();
+      showToast('Movimiento actualizado');
+      await onSaved?.();
+      return;
+    }
+
     await addTransaction({
-      type,
+      type: txType,
       amount: amt,
       category_id: catId,
       account_id: accId,
@@ -127,14 +176,16 @@ function openBusinessTxModal(overlayRoot, { type, accounts, defaultNote = '', de
 }
 
 export async function renderJulifor3DView(container, { openSettings, overlayRoot, setCloseOverlay }) {
-  const now = new Date();
   const [txs, products, accounts] = await Promise.all([
-    getBusinessTransactionsByMonth(now.getFullYear(), now.getMonth()),
+    getBusinessTransactionsByMonth(j3dState.year, j3dState.month),
     getProducts3D(),
     getAccounts(),
   ]);
   const accMap = new Map(accounts.map((a) => [a.id, a]));
   const reload = () => renderJulifor3DView(container, { openSettings, overlayRoot, setCloseOverlay });
+
+  const prev = shiftMonth(j3dState.year, j3dState.month, -1);
+  const next = shiftMonth(j3dState.year, j3dState.month, 1);
 
   const sales = txs.filter((t) => t.type === 'income').reduce((s, t) => s + Math.abs(Number(t.amount) || 0), 0);
   const expenses = txs.filter((t) => t.type === 'expense').reduce((s, t) => s + Math.abs(Number(t.amount) || 0), 0);
@@ -171,7 +222,7 @@ export async function renderJulifor3DView(container, { openSettings, overlayRoot
             const acc = accMap.get(t.account_id);
             const isIncome = t.type === 'income';
             return `
-              <div class="tx-item">
+              <div class="tx-item" data-edit-j3d-tx="${t.id}" style="cursor:pointer;">
                 <div class="tx-icon" style="background:${isIncome ? 'var(--accent)' : 'var(--cat-subs)'};">
                   ${icon(isIncome ? 'box' : 'layers', { size: 19 })}
                 </div>
@@ -183,13 +234,12 @@ export async function renderJulifor3DView(container, { openSettings, overlayRoot
                   <span class="tx-amount ${isIncome ? 'tx-amount--income' : 'tx-amount--expense'}">
                     ${formatCOP(isIncome ? t.amount : -t.amount, { signed: isIncome })}
                   </span>
-                  <button class="btn btn--soft btn--sm" data-del-j3d-tx="${t.id}" aria-label="Borrar">${icon('trash', { size: 13 })}</button>
                 </div>
               </div>
             `;
           })
           .join('')
-      : `<div class="card card--subtle" style="font-size:0.82rem;color:var(--text-secondary);text-align:center;">Sin movimientos de Julifor3D en ${getMonthShortLabel(now.getFullYear(), now.getMonth())}.</div>`;
+      : `<div class="card card--subtle" style="font-size:0.82rem;color:var(--text-secondary);text-align:center;">Sin movimientos de Julifor3D en ${getMonthShortLabel(j3dState.year, j3dState.month)}.</div>`;
 
   container.innerHTML = `
     <section class="screen">
@@ -208,13 +258,19 @@ export async function renderJulifor3DView(container, { openSettings, overlayRoot
         <img class="j3d-banner__logo" src="./assets/julifor3d-logo.jpg" alt="Logo completo JuliFor3D" />
         <div>
           <h2 class="j3d-banner__title">JuliFor3D</h2>
-          <div class="j3d-banner__sub">Ideas · Diseño · Impresión 3D<br />Cada venta/gasto usa tu cuenta real (Nequi, Bancolombia o Efectivo)</div>
+          <div class="j3d-banner__sub">Ideas · Diseño · Impresión 3D<br />Usa tus cuentas reales (Nequi, Bancolombia o Efectivo)</div>
         </div>
+      </div>
+
+      <div class="month-switcher" role="group" aria-label="Mes de Julifor3D">
+        <button class="month-btn month-btn--prev" data-j3d-prev>${getMonthShortLabel(prev.year, prev.month)}</button>
+        <div class="month-btn month-btn--current">${getMonthShortLabel(j3dState.year, j3dState.month)}</div>
+        <button class="month-btn month-btn--next" data-j3d-next>${getMonthShortLabel(next.year, next.month)}</button>
       </div>
 
       <div class="kpi-triple">
         <div class="kpi-box">
-          <div class="kpi-box__label">Ventas (${getMonthShortLabel(now.getFullYear(), now.getMonth())})</div>
+          <div class="kpi-box__label">Ventas</div>
           <div class="kpi-box__value" style="color:var(--cat-income);font-size:0.9rem;">${formatCOP(sales)}</div>
         </div>
         <div class="kpi-box">
@@ -239,14 +295,25 @@ export async function renderJulifor3DView(container, { openSettings, overlayRoot
       <div class="tx-list" style="margin-bottom:14px;">${productsHtml}</div>
 
       <div class="section-header">
-        <h2 class="section-title">Movimientos del mes</h2>
-        <span class="section-meta">${txs.length}</span>
+        <h2 class="section-title">Movimientos · ${getMonthShortLabel(j3dState.year, j3dState.month)}</h2>
+        <span class="section-meta">${txs.length} (toca para editar)</span>
       </div>
       <div class="tx-list">${txsHtml}</div>
     </section>
   `;
 
   container.querySelector('[data-action="open-settings"]')?.addEventListener('click', openSettings);
+  container.querySelector('[data-j3d-prev]')?.addEventListener('click', () => {
+    j3dState.year = prev.year;
+    j3dState.month = prev.month;
+    reload();
+  });
+  container.querySelector('[data-j3d-next]')?.addEventListener('click', () => {
+    j3dState.year = next.year;
+    j3dState.month = next.month;
+    reload();
+  });
+
   container.querySelector('[data-action="j3d-sale"]')?.addEventListener('click', () => {
     openBusinessTxModal(overlayRoot, { type: 'income', accounts, onSaved: reload, setCloseOverlay });
   });
@@ -277,11 +344,17 @@ export async function renderJulifor3DView(container, { openSettings, overlayRoot
     });
   });
 
-  container.querySelectorAll('[data-del-j3d-tx]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      await deleteTransaction(btn.dataset.delJ3dTx);
-      showToast('Movimiento borrado y saldo actualizado');
-      reload();
+  container.querySelectorAll('[data-edit-j3d-tx]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const tx = txs.find((t) => t.id === row.dataset.editJ3dTx);
+      if (!tx) return;
+      openBusinessTxModal(overlayRoot, {
+        type: tx.type,
+        existingTx: tx,
+        accounts,
+        onSaved: reload,
+        setCloseOverlay,
+      });
     });
   });
 }
