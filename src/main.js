@@ -88,7 +88,7 @@ async function renderActiveView() {
       await renderMetasView(viewContainer, ctx);
       break;
     case 'julifor3d':
-      renderJulifor3DView(viewContainer, ctx);
+      await renderJulifor3DView(viewContainer, ctx);
       break;
     case 'calculadora':
       renderCalculadoraView(viewContainer, ctx);
