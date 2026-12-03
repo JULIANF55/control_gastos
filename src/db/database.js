@@ -26,6 +26,10 @@ function createEmptyWebStore() {
     products_3d: [],
     print_quotes: [],
     reminders: [],
+    moto_odometer: { id: 1, km: 0, updated_date: null, weekly_reminder: 0, updated_at: new Date().toISOString() },
+    moto_logs: [],
+    moto_reminders: [],
+    moto_docs: [],
   };
 }
 
@@ -1047,6 +1051,485 @@ export async function deleteProduct3D(id) {
   await db.run(`DELETE FROM products_3d WHERE id = ?`, [id]);
 }
 
+/* ==========================================================================
+   Etapa 7: Módulo "Mi moto" (kilometraje, bitácora, recordatorios, SOAT/tecno)
+   ========================================================================== */
+export async function getMotoOdometer() {
+  await initDatabase();
+  if (!isNative) {
+    return webStore.moto_odometer || { id: 1, km: 0, updated_date: null, weekly_reminder: 0 };
+  }
+  const res = await db.query(`SELECT * FROM moto_odometer WHERE id = 1 LIMIT 1`);
+  return res.values?.[0] || { id: 1, km: 0, updated_date: null, weekly_reminder: 0 };
+}
+
+export async function saveMotoOdometer({ km, updated_date, weekly_reminder }) {
+  await initDatabase();
+  const cleanKm = Math.max(0, Math.round(Number(km) || 0));
+  const record = {
+    id: 1,
+    km: cleanKm,
+    updated_date: updated_date || getTodayISO(),
+    weekly_reminder: weekly_reminder ? 1 : 0,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    webStore.moto_odometer = record;
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO moto_odometer (id, km, updated_date, weekly_reminder, updated_at)
+     VALUES (1, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       km = excluded.km,
+       updated_date = excluded.updated_date,
+       weekly_reminder = excluded.weekly_reminder,
+       updated_at = excluded.updated_at`,
+    [record.km, record.updated_date, record.weekly_reminder, record.updated_at]
+  );
+  return record;
+}
+
+export async function getMotoLogs() {
+  await initDatabase();
+  if (!isNative) {
+    return [...(webStore.moto_logs || [])];
+  }
+  const res = await db.query(`SELECT * FROM moto_logs ORDER BY created_at DESC`);
+  return res.values || [];
+}
+
+/**
+ * Guarda o edita un registro de bitácora de Mi moto.
+ * Si tiene costo y register_expense = true, crea o actualiza un único gasto en
+ * categoría 'transport' vinculado por transaction_id (sin duplicar jamás).
+ */
+export async function saveMotoLog(log, { typeLabel = 'Mantenimiento' } = {}) {
+  await initDatabase();
+  const id = log.id || `mlog_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  let existing = null;
+
+  if (log.id) {
+    if (!isNative) {
+      existing = (webStore.moto_logs || []).find((l) => l.id === log.id) || null;
+    } else {
+      const res = await db.query(`SELECT * FROM moto_logs WHERE id = ? LIMIT 1`, [log.id]);
+      existing = res.values?.[0] || null;
+    }
+  }
+
+  const costVal = log.cost !== null && log.cost !== undefined && log.cost !== '' ? Math.max(0, Math.round(Number(log.cost) || 0)) : null;
+  const shouldRegisterExpense = Boolean(log.register_expense) && Number(costVal) > 0 && Boolean(log.account_id);
+  const expDate = log.expense_date || (!log.date_unknown && log.date ? log.date : getTodayISO());
+  const txNote = `Mi moto · ${typeLabel}${log.notes ? ` — ${String(log.notes).trim().slice(0, 60)}` : ''}`;
+
+  let txId = existing?.transaction_id || null;
+
+  if (shouldRegisterExpense) {
+    if (txId) {
+      await updateTransaction(txId, {
+        type: 'expense',
+        amount: costVal,
+        category_id: 'transport',
+        account_id: log.account_id,
+        date: expDate,
+        note: txNote,
+      });
+    } else {
+      const res = await addTransaction({
+        type: 'expense',
+        amount: costVal,
+        category_id: 'transport',
+        account_id: log.account_id,
+        date: expDate,
+        note: txNote,
+        is_business: 0,
+      });
+      txId = res.transaction.id;
+    }
+  } else if (txId) {
+    await deleteTransaction(txId);
+    txId = null;
+  }
+
+  const record = {
+    id,
+    type: log.type || 'otro',
+    date: log.date_unknown ? null : log.date || null,
+    date_unknown: log.date_unknown ? 1 : 0,
+    km: log.km_unknown || log.km === null || log.km === undefined || log.km === '' ? null : Math.max(0, Math.round(Number(log.km) || 0)),
+    km_unknown: log.km_unknown ? 1 : 0,
+    notes: String(log.notes || '').trim(),
+    workshop: String(log.workshop || '').trim(),
+    cost: costVal,
+    register_expense: shouldRegisterExpense ? 1 : 0,
+    account_id: shouldRegisterExpense ? log.account_id : null,
+    expense_date: shouldRegisterExpense ? expDate : null,
+    transaction_id: txId,
+    created_at: existing?.created_at || new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    if (!webStore.moto_logs) webStore.moto_logs = [];
+    const idx = webStore.moto_logs.findIndex((l) => l.id === id);
+    if (idx >= 0) webStore.moto_logs[idx] = record;
+    else webStore.moto_logs.unshift(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO moto_logs (
+      id, type, date, date_unknown, km, km_unknown, notes, workshop, cost,
+      register_expense, account_id, expense_date, transaction_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      type = excluded.type,
+      date = excluded.date,
+      date_unknown = excluded.date_unknown,
+      km = excluded.km,
+      km_unknown = excluded.km_unknown,
+      notes = excluded.notes,
+      workshop = excluded.workshop,
+      cost = excluded.cost,
+      register_expense = excluded.register_expense,
+      account_id = excluded.account_id,
+      expense_date = excluded.expense_date,
+      transaction_id = excluded.transaction_id`,
+    [
+      record.id,
+      record.type,
+      record.date,
+      record.date_unknown,
+      record.km,
+      record.km_unknown,
+      record.notes,
+      record.workshop,
+      record.cost,
+      record.register_expense,
+      record.account_id,
+      record.expense_date,
+      record.transaction_id,
+      record.created_at,
+    ]
+  );
+  return record;
+}
+
+export async function deleteMotoLog(id) {
+  await initDatabase();
+  let existing = null;
+  if (!isNative) {
+    existing = (webStore.moto_logs || []).find((l) => l.id === id) || null;
+  } else {
+    const res = await db.query(`SELECT * FROM moto_logs WHERE id = ? LIMIT 1`, [id]);
+    existing = res.values?.[0] || null;
+  }
+  if (existing?.transaction_id) {
+    await deleteTransaction(existing.transaction_id);
+  }
+  if (!isNative) {
+    webStore.moto_logs = (webStore.moto_logs || []).filter((l) => l.id !== id);
+    saveWebStore();
+    return;
+  }
+  await db.run(`DELETE FROM moto_logs WHERE id = ?`, [id]);
+}
+
+export async function getMotoReminders() {
+  await initDatabase();
+  if (!isNative) {
+    return [...(webStore.moto_reminders || [])];
+  }
+  const res = await db.query(`SELECT * FROM moto_reminders ORDER BY created_at ASC`);
+  return res.values || [];
+}
+
+export async function upsertMotoReminder(rem) {
+  await initDatabase();
+  const id = rem.id || `mrem_${rem.type}`;
+  const record = {
+    id,
+    type: rem.type,
+    mode: rem.mode || 'km',
+    interval_km: rem.interval_km ? Math.max(1, Math.round(Number(rem.interval_km))) : null,
+    interval_days: rem.interval_days ? Math.max(1, Math.round(Number(rem.interval_days))) : null,
+    due_date: rem.due_date || null,
+    last_notified_key: rem.last_notified_key || null,
+    active: 1,
+    created_at: rem.created_at || new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    if (!webStore.moto_reminders) webStore.moto_reminders = [];
+    const idx = webStore.moto_reminders.findIndex((r) => r.type === record.type);
+    if (idx >= 0) webStore.moto_reminders[idx] = record;
+    else webStore.moto_reminders.push(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO moto_reminders (
+      id, type, mode, interval_km, interval_days, due_date, last_notified_key, active, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+    ON CONFLICT(type) DO UPDATE SET
+      mode = excluded.mode,
+      interval_km = excluded.interval_km,
+      interval_days = excluded.interval_days,
+      due_date = excluded.due_date,
+      last_notified_key = excluded.last_notified_key,
+      active = 1`,
+    [
+      record.id,
+      record.type,
+      record.mode,
+      record.interval_km,
+      record.interval_days,
+      record.due_date,
+      record.last_notified_key,
+      record.created_at,
+    ]
+  );
+  return record;
+}
+
+export async function updateMotoReminderNotifiedKey(type, key) {
+  await initDatabase();
+  if (!isNative) {
+    const r = (webStore.moto_reminders || []).find((x) => x.type === type);
+    if (r) {
+      r.last_notified_key = key;
+      saveWebStore();
+    }
+    return;
+  }
+  await db.run(`UPDATE moto_reminders SET last_notified_key = ? WHERE type = ?`, [key, type]);
+}
+
+export async function deleteMotoReminder(type) {
+  await initDatabase();
+  if (!isNative) {
+    webStore.moto_reminders = (webStore.moto_reminders || []).filter((r) => r.type !== type);
+    saveWebStore();
+    return;
+  }
+  await db.run(`DELETE FROM moto_reminders WHERE type = ?`, [type]);
+}
+
+export async function getMotoDocs() {
+  await initDatabase();
+  if (!isNative) {
+    return [...(webStore.moto_docs || [])];
+  }
+  const res = await db.query(`SELECT * FROM moto_docs ORDER BY doc_type ASC`);
+  return res.values || [];
+}
+
+export async function saveMotoDoc({ doc_type, due_date, notes = '' }) {
+  await initDatabase();
+  const record = {
+    doc_type,
+    due_date: due_date || null,
+    notes: String(notes || '').trim(),
+    updated_at: new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    if (!webStore.moto_docs) webStore.moto_docs = [];
+    const idx = webStore.moto_docs.findIndex((d) => d.doc_type === doc_type);
+    if (idx >= 0) webStore.moto_docs[idx] = record;
+    else webStore.moto_docs.push(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO moto_docs (doc_type, due_date, notes, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(doc_type) DO UPDATE SET
+       due_date = excluded.due_date,
+       notes = excluded.notes,
+       updated_at = excluded.updated_at`,
+    [record.doc_type, record.due_date, record.notes, record.updated_at]
+  );
+  return record;
+}
+
+/* ==========================================================================
+   Etapa 6: Copia de seguridad completa (incluye todas las tablas + Mi moto)
+   ========================================================================== */
+export async function exportFullBackup() {
+  await initDatabase();
+  let calc3dPrefs = null;
+  try {
+    const rawCalc = localStorage.getItem('jfinanzas_calc3d_prefs');
+    if (rawCalc) calc3dPrefs = JSON.parse(rawCalc);
+  } catch {
+    calc3dPrefs = null;
+  }
+
+  if (!isNative) {
+    return {
+      app: 'JFinanzas',
+      schemaVersion: 4,
+      exportedAt: new Date().toISOString(),
+      calc3dPrefs,
+      tables: {
+        settings: Object.entries(webStore.settings || {}).map(([key, value]) => ({ key, value })),
+        accounts: webStore.accounts || [],
+        categories: webStore.categories || [],
+        planned_items: webStore.planned_items || [],
+        transactions: webStore.transactions || [],
+        goals: webStore.goals || [],
+        products_3d: webStore.products_3d || [],
+        print_quotes: webStore.print_quotes || [],
+        reminders: webStore.reminders || [],
+        moto_odometer: webStore.moto_odometer ? [webStore.moto_odometer] : [],
+        moto_logs: webStore.moto_logs || [],
+        moto_reminders: webStore.moto_reminders || [],
+        moto_docs: webStore.moto_docs || [],
+      },
+    };
+  }
+
+  const queryAll = async (table) => {
+    const r = await db.query(`SELECT * FROM ${table}`);
+    return r.values || [];
+  };
+
+  return {
+    app: 'JFinanzas',
+    schemaVersion: 4,
+    exportedAt: new Date().toISOString(),
+    calc3dPrefs,
+    tables: {
+      settings: await queryAll('settings'),
+      accounts: await queryAll('accounts'),
+      categories: await queryAll('categories'),
+      planned_items: await queryAll('planned_items'),
+      transactions: await queryAll('transactions'),
+      goals: await queryAll('goals'),
+      products_3d: await queryAll('products_3d'),
+      print_quotes: await queryAll('print_quotes'),
+      reminders: await queryAll('reminders'),
+      moto_odometer: await queryAll('moto_odometer'),
+      moto_logs: await queryAll('moto_logs'),
+      moto_reminders: await queryAll('moto_reminders'),
+      moto_docs: await queryAll('moto_docs'),
+    },
+  };
+}
+
+export async function importFullBackup(payload) {
+  if (!payload || payload.app !== 'JFinanzas' || !payload.tables || typeof payload.tables !== 'object') {
+    throw new Error('El archivo no es una copia de seguridad válida de JFinanzas');
+  }
+
+  await initDatabase();
+  const t = payload.tables;
+
+  if (!isNative) {
+    const fresh = createEmptyWebStore();
+    for (const row of t.settings || []) {
+      fresh.settings[row.key] = row.value;
+    }
+    fresh.accounts = Array.isArray(t.accounts) ? t.accounts : [];
+    fresh.categories = Array.isArray(t.categories) && t.categories.length > 0 ? t.categories : DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+    fresh.planned_items = Array.isArray(t.planned_items) ? t.planned_items : [];
+    fresh.transactions = Array.isArray(t.transactions) ? t.transactions : [];
+    fresh.goals = Array.isArray(t.goals) ? t.goals : [];
+    fresh.products_3d = Array.isArray(t.products_3d) ? t.products_3d : [];
+    fresh.print_quotes = Array.isArray(t.print_quotes) ? t.print_quotes : [];
+    fresh.reminders = Array.isArray(t.reminders) ? t.reminders : [];
+    fresh.moto_odometer = Array.isArray(t.moto_odometer) && t.moto_odometer[0] ? t.moto_odometer[0] : fresh.moto_odometer;
+    fresh.moto_logs = Array.isArray(t.moto_logs) ? t.moto_logs : [];
+    fresh.moto_reminders = Array.isArray(t.moto_reminders) ? t.moto_reminders : [];
+    fresh.moto_docs = Array.isArray(t.moto_docs) ? t.moto_docs : [];
+    webStore = fresh;
+    saveWebStore();
+  } else {
+    const clearOrder = [
+      'transactions', 'planned_items', 'goals', 'products_3d', 'print_quotes',
+      'reminders', 'moto_logs', 'moto_reminders', 'moto_docs', 'moto_odometer',
+      'accounts', 'categories', 'settings',
+    ];
+    for (const tbl of clearOrder) {
+      await db.run(`DELETE FROM ${tbl}`);
+    }
+
+    const insertRows = async (table, cols, rows) => {
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      const placeholders = cols.map(() => '?').join(', ');
+      const sql = `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`;
+      for (const row of rows) {
+        const vals = cols.map((c) => (row[c] === undefined ? null : row[c]));
+        await db.run(sql, vals);
+      }
+    };
+
+    await insertRows('settings', ['key', 'value'], t.settings);
+    await insertRows('categories', ['id', 'name', 'type', 'color', 'icon', 'is_default', 'sort_order'], t.categories);
+    await seedDefaultCategoriesNative();
+    await insertRows(
+      'accounts',
+      ['id', 'name', 'type', 'balance', 'color', 'gradient', 'tag', 'credit_limit', 'cut_day', 'pay_day', 'cdt_opened', 'cdt_term_months', 'cdt_rate', 'cdt_maturity_date', 'active', 'sort_order'],
+      t.accounts
+    );
+    await insertRows(
+      'planned_items',
+      ['id', 'name', 'category_id', 'type', 'amount', 'frequency', 'weekly_base', 'pay_day', 'weekday', 'account_id', 'subscription_brand', 'active', 'created_at'],
+      t.planned_items
+    );
+    await insertRows(
+      'transactions',
+      ['id', 'type', 'amount', 'category_id', 'account_id', 'to_account_id', 'planned_item_id', 'planned_period', 'date', 'note', 'is_business', 'created_at'],
+      t.transactions
+    );
+    await insertRows(
+      'goals',
+      ['id', 'name', 'target_amount', 'saved_amount', 'target_date', 'image_key', 'plan_type', 'monthly_contribution', 'account_id', 'goal_type', 'recurring_months', 'cycle_number', 'created_at'],
+      t.goals
+    );
+    await insertRows(
+      'products_3d',
+      ['id', 'name', 'mode', 'total_grams', 'price_per_kg', 'hours', 'minutes', 'cost', 'min_price', 'sale_price', 'profit', 'created_at'],
+      t.products_3d
+    );
+    await insertRows(
+      'print_quotes',
+      ['id', 'mode', 'total_grams', 'price_per_kg', 'hours', 'minutes', 'watts', 'kwh_price', 'wear_per_hour', 'packaging', 'failure_pct', 'profit_pct', 'material_cost', 'total_cost', 'suggested_price', 'created_at'],
+      t.print_quotes
+    );
+    await insertRows('reminders', ['id', 'type', 'title', 'due_date', 'km_target', 'note', 'completed', 'created_at'], t.reminders);
+    await insertRows('moto_odometer', ['id', 'km', 'updated_date', 'weekly_reminder', 'updated_at'], t.moto_odometer);
+    await insertRows(
+      'moto_logs',
+      ['id', 'type', 'date', 'date_unknown', 'km', 'km_unknown', 'notes', 'workshop', 'cost', 'register_expense', 'account_id', 'expense_date', 'transaction_id', 'created_at'],
+      t.moto_logs
+    );
+    await insertRows(
+      'moto_reminders',
+      ['id', 'type', 'mode', 'interval_km', 'interval_days', 'due_date', 'last_notified_key', 'active', 'created_at'],
+      t.moto_reminders
+    );
+    await insertRows('moto_docs', ['doc_type', 'due_date', 'notes', 'updated_at'], t.moto_docs);
+    await ensureTwoCdtAccountsIfOnboarded();
+  }
+
+  if (payload.calc3dPrefs) {
+    try {
+      localStorage.setItem('jfinanzas_calc3d_prefs', JSON.stringify(payload.calc3dPrefs));
+      localStorage.setItem('jfinanzas_calc3d_v3_defaults', '1');
+    } catch {
+      // Ignorar error de localStorage
+    }
+  }
+}
+
 /**
  * Borra absolutamente todos los datos del usuario en SQLite y localStorage.
  * Llamado únicamente tras doble confirmación explícita en Ajustes.
@@ -1066,6 +1549,10 @@ export async function wipeAllData() {
   await db.run(`DELETE FROM products_3d`);
   await db.run(`DELETE FROM print_quotes`);
   await db.run(`DELETE FROM reminders`);
+  await db.run(`DELETE FROM moto_logs`);
+  await db.run(`DELETE FROM moto_reminders`);
+  await db.run(`DELETE FROM moto_docs`);
+  await db.run(`DELETE FROM moto_odometer`);
   await db.run(`DELETE FROM accounts`);
   await db.run(`DELETE FROM settings`);
   await seedDefaultCategoriesNative();

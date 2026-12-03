@@ -112,6 +112,7 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
     datedItems.push({
       id: tx.id,
       txRecord: tx,
+      categoryId: tx.category_id,
       kind: 'registered',
       type: tx.type,
       day,
@@ -283,12 +284,16 @@ function renderItemCard(item, monthIndex) {
 
   const editableAttr = item.kind === 'registered' && item.type !== 'transfer' ? `data-edit-tx="${item.id}" style="cursor:pointer;"` : '';
 
+  const isTransportItem =
+    item.categoryId === 'transport' || item.plannedItem?.category_id === 'transport';
+
   return `
     <div class="${itemClass}" ${editableAttr}>
       <div class="tx-icon" style="background: ${item.color};">${icon(item.icon, { size: 20 })}</div>
       <div class="tx-body">
         <div class="tx-title">${item.title}${dateSuffix}</div>
         <div class="tx-sub ${isAlert ? 'tx-sub--danger' : ''}">${item.detail}</div>
+        ${isTransportItem ? `<button type="button" class="day-group__badge day-group__badge--accent" data-open-moto-shortcut style="margin-top:4px;">Abrir Mi moto →</button>` : ''}
       </div>
       <div class="tx-right">
         <span class="${amountClass}">${formatCOP(item.amount, { signed: item.type === 'income' })}</span>
@@ -452,7 +457,7 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories) {
     if (p.type !== 'expense') continue;
     const cat = catMap.get(p.category_id) || { id: p.category_id, name: p.name, color: '#64748B', icon: 'wallet' };
     if (!byCategory.has(cat.id)) {
-      byCategory.set(cat.id, { name: cat.name, color: cat.color, icon: cat.icon, planned: 0, spent: 0 });
+      byCategory.set(cat.id, { id: cat.id, name: cat.name, color: cat.color, icon: cat.icon, planned: 0, spent: 0 });
     }
     byCategory.get(cat.id).planned += Number(p.amount) || 0;
   }
@@ -461,7 +466,7 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories) {
     if (tx.is_business || tx.type !== 'expense') continue;
     const cat = catMap.get(tx.category_id) || { id: 'other_expense', name: 'Otros gastos', color: '#64748B', icon: 'wallet' };
     if (!byCategory.has(cat.id)) {
-      byCategory.set(cat.id, { name: cat.name, color: cat.color, icon: cat.icon, planned: 0, spent: 0 });
+      byCategory.set(cat.id, { id: cat.id, name: cat.name, color: cat.color, icon: cat.icon, planned: 0, spent: 0 });
     }
     byCategory.get(cat.id).spent += Math.abs(Number(tx.amount) || 0);
   }
@@ -522,6 +527,7 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories) {
               <span class="progress-row__name">
                 <span class="cat-chip" style="background:${c.color};">${icon(c.icon, { size: 14 })}</span>
                 ${c.name}
+                ${c.id === 'transport' ? `<button type="button" class="day-group__badge day-group__badge--accent" data-open-moto-shortcut style="margin-left:4px;">Mi moto →</button>` : ''}
               </span>
               <span style="font-variant-numeric:tabular-nums;font-size:0.8rem;color:${overBudget ? 'var(--danger)' : 'inherit'};">
                 <strong>${formatCOP(c.spent)}</strong> / ${formatCOP(c.planned)}
@@ -797,7 +803,7 @@ function openTxSheet(overlayRoot, {
   });
 }
 
-export async function renderMovimientosView(container, { openSettings, overlayRoot, setCloseOverlay }) {
+export async function renderMovimientosView(container, { openSettings, openMoto, overlayRoot, setCloseOverlay }) {
   const [plannedItems, transactions, categories, accounts] = await Promise.all([
     getPlannedItems(),
     getTransactionsByMonth(viewState.year, viewState.month),
@@ -811,7 +817,7 @@ export async function renderMovimientosView(container, { openSettings, overlayRo
     ...monthData.undatedPlanned.map((it) => [it.id, it]),
   ]);
 
-  const reload = () => renderMovimientosView(container, { openSettings, overlayRoot, setCloseOverlay });
+  const reload = () => renderMovimientosView(container, { openSettings, openMoto, overlayRoot, setCloseOverlay });
 
   const openDaySheet = (day) => {
     const dayIso = formatISODate(viewState.year, viewState.month, day);
@@ -1027,6 +1033,13 @@ export async function renderMovimientosView(container, { openSettings, overlayRo
       e.stopPropagation();
       const cdt = monthData.accMap.get(btn.dataset.cdtQuickYield);
       if (cdt) openCdtYieldModal(overlayRoot, { cdtAccount: cdt, onSaved: reload, setCloseOverlay });
+    });
+  });
+
+  container.querySelectorAll('[data-open-moto-shortcut]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openMoto?.();
     });
   });
 

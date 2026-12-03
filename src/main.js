@@ -4,9 +4,20 @@ import './styles/onboarding.css';
 
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
-import { initDatabase, isOnboardingCompleted } from './db/database.js';
+import {
+  initDatabase,
+  isOnboardingCompleted,
+  getPlannedItems,
+  getAccounts,
+  getMotoOdometer,
+  getMotoLogs,
+  getMotoReminders,
+  getMotoDocs,
+} from './db/database.js';
 import { initTheme } from './state/theme.js';
 import { loadCustomLogosManifest } from './utils/logos.js';
+import { computeMotoStatus } from './utils/moto.js';
+import { syncAllAppNotifications } from './utils/notifications.js';
 import { icon } from './utils/icons.js';
 import { mountOnboarding } from './views/onboarding.js';
 import { renderMovimientosView } from './views/movimientos.js';
@@ -15,7 +26,9 @@ import { renderMetasView } from './views/metas.js';
 import { renderJulifor3DView } from './views/julifor3d.js';
 import { renderCalculadoraView } from './views/calculadora.js';
 import { openSettingsOverlay } from './views/ajustes.js';
+import { openMotoOverlay } from './views/moto.js';
 
+// Menú inferior exacto de 5 pestañas (Mi moto accede desde Ajustes y Transporte)
 const TABS = [
   { id: 'patrimonio', label: 'Patrimonio', icon: 'wallet' },
   { id: 'metas', label: 'Metas', icon: 'target' },
@@ -37,6 +50,41 @@ function setCloseOverlay(fn) {
   closeCurrentOverlay = fn;
 }
 
+async function resyncNotifications() {
+  try {
+    const [plannedItems, accounts, odometer, motoLogs, motoReminders, motoDocs] = await Promise.all([
+      getPlannedItems(),
+      getAccounts(),
+      getMotoOdometer(),
+      getMotoLogs(),
+      getMotoReminders(),
+      getMotoDocs(),
+    ]);
+    const motoStatus = computeMotoStatus({ odometer, logs: motoLogs, reminders: motoReminders });
+    return await syncAllAppNotifications({
+      plannedItems,
+      accounts,
+      odometer,
+      motoDocs,
+      computedMotoReminders: motoStatus.activeReminders,
+    });
+  } catch {
+    return { scheduled: 0, granted: false };
+  }
+}
+
+function openMoto() {
+  closeCurrentOverlay = openMotoOverlay(overlayRoot, {
+    onClose: () => {
+      closeCurrentOverlay = null;
+    },
+    onChanged: () => {
+      renderActiveView();
+    },
+    resyncNotifications,
+  });
+}
+
 function openSettings() {
   closeCurrentOverlay = openSettingsOverlay(overlayRoot, {
     onClose: () => {
@@ -48,6 +96,10 @@ function openSettings() {
     onChanged: () => {
       renderActiveView();
     },
+    onOpenMoto: () => {
+      openMoto();
+    },
+    resyncNotifications,
   });
 }
 
@@ -79,7 +131,7 @@ function renderBottomNav() {
 }
 
 async function renderActiveView() {
-  const ctx = { openSettings, overlayRoot, setCloseOverlay };
+  const ctx = { openSettings, openMoto, overlayRoot, setCloseOverlay, resyncNotifications };
   switch (activeTab) {
     case 'patrimonio':
       await renderPatrimonioView(viewContainer, ctx);
@@ -109,6 +161,7 @@ function startOnboardingFlow() {
       activeTab = 'movimientos';
       renderBottomNav();
       await renderActiveView();
+      await resyncNotifications();
       viewContainer.scrollTop = 0;
     },
   });
@@ -125,6 +178,7 @@ async function bootstrap() {
     inOnboarding = false;
     renderBottomNav();
     await renderActiveView();
+    resyncNotifications();
   }
 
   // Botón atrás físico / gesto en Android (Xiaomi)

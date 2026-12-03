@@ -159,4 +159,49 @@ export const MIGRATIONS = [
       );`,
     ],
   },
+  {
+    version: 4,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS moto_odometer (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        km INTEGER NOT NULL DEFAULT 0,
+        updated_date TEXT,
+        weekly_reminder INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS moto_logs (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        date TEXT,
+        date_unknown INTEGER NOT NULL DEFAULT 0,
+        km INTEGER,
+        km_unknown INTEGER NOT NULL DEFAULT 0,
+        notes TEXT,
+        workshop TEXT,
+        cost INTEGER,
+        register_expense INTEGER NOT NULL DEFAULT 0,
+        account_id TEXT,
+        expense_date TEXT,
+        transaction_id TEXT,
+        created_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS moto_reminders (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL UNIQUE,
+        mode TEXT NOT NULL,
+        interval_km INTEGER,
+        interval_days INTEGER,
+        due_date TEXT,
+        last_notified_key TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS moto_docs (
+        doc_type TEXT PRIMARY KEY,
+        due_date TEXT,
+        notes TEXT,
+        updated_at TEXT NOT NULL
+      );`,
+    ],
+  },
 ];
