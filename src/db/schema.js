@@ -6,16 +6,17 @@
 
 export const DEFAULT_CATEGORIES = [
   { id: 'salary', name: 'Salario', type: 'income', color: '#2E8B57', icon: 'banknote', is_default: 1, sort_order: 1 },
-  { id: 'other_income', name: 'Otros ingresos', type: 'income', color: '#24824E', icon: 'trending', is_default: 1, sort_order: 2 },
-  { id: 'rent', name: 'Alquiler', type: 'expense', color: '#9B6B1E', icon: 'home', is_default: 1, sort_order: 3 },
-  { id: 'subs', name: 'Suscripciones', type: 'expense', color: '#7B4FD4', icon: 'tv', is_default: 1, sort_order: 4 },
-  { id: 'transport', name: 'Transporte (moto)', type: 'expense', color: '#2B60C9', icon: 'bike', is_default: 1, sort_order: 5 },
-  { id: 'food', name: 'Alimentación', type: 'expense', color: '#DC6A26', icon: 'utensils', is_default: 1, sort_order: 6 },
-  { id: 'services', name: 'Servicios', type: 'expense', color: '#12919B', icon: 'zap', is_default: 1, sort_order: 7 },
-  { id: 'other_expense', name: 'Otros gastos', type: 'expense', color: '#64748B', icon: 'wallet', is_default: 1, sort_order: 8 },
-  { id: 'j3d_sale', name: 'Venta 3D', type: 'income', color: '#1864EB', icon: 'box', is_default: 1, sort_order: 9 },
-  { id: 'j3d_filament', name: 'Filamento', type: 'expense', color: '#7B4FD4', icon: 'layers', is_default: 1, sort_order: 10 },
-  { id: 'j3d_supplies', name: 'Insumos 3D', type: 'expense', color: '#0D8088', icon: 'wrench', is_default: 1, sort_order: 11 },
+  { id: 'cdt_yield', name: 'Rendimientos CDT', type: 'income', color: '#0D8088', icon: 'trending', is_default: 1, sort_order: 2 },
+  { id: 'other_income', name: 'Otros ingresos', type: 'income', color: '#24824E', icon: 'trending', is_default: 1, sort_order: 3 },
+  { id: 'rent', name: 'Alquiler', type: 'expense', color: '#9B6B1E', icon: 'home', is_default: 1, sort_order: 4 },
+  { id: 'subs', name: 'Suscripciones', type: 'expense', color: '#7B4FD4', icon: 'tv', is_default: 1, sort_order: 5 },
+  { id: 'transport', name: 'Transporte (moto)', type: 'expense', color: '#2B60C9', icon: 'bike', is_default: 1, sort_order: 6 },
+  { id: 'food', name: 'Alimentación', type: 'expense', color: '#DC6A26', icon: 'utensils', is_default: 1, sort_order: 7 },
+  { id: 'services', name: 'Servicios', type: 'expense', color: '#12919B', icon: 'zap', is_default: 1, sort_order: 8 },
+  { id: 'other_expense', name: 'Otros gastos', type: 'expense', color: '#64748B', icon: 'wallet', is_default: 1, sort_order: 9 },
+  { id: 'j3d_sale', name: 'Venta 3D', type: 'income', color: '#1864EB', icon: 'box', is_default: 1, sort_order: 10 },
+  { id: 'j3d_filament', name: 'Filamento', type: 'expense', color: '#7B4FD4', icon: 'layers', is_default: 1, sort_order: 11 },
+  { id: 'j3d_supplies', name: 'Insumos 3D', type: 'expense', color: '#0D8088', icon: 'wrench', is_default: 1, sort_order: 12 },
 ];
 
 export const MIGRATIONS = [
@@ -133,6 +134,29 @@ export const MIGRATIONS = [
     version: 2,
     statements: [
       `ALTER TABLE planned_items ADD COLUMN weekday INTEGER;`,
+    ],
+  },
+  {
+    version: 3,
+    statements: [
+      `ALTER TABLE goals ADD COLUMN account_id TEXT;`,
+      `ALTER TABLE goals ADD COLUMN goal_type TEXT DEFAULT 'general';`,
+      `ALTER TABLE goals ADD COLUMN recurring_months INTEGER DEFAULT 0;`,
+      `ALTER TABLE goals ADD COLUMN cycle_number INTEGER DEFAULT 1;`,
+      `CREATE TABLE IF NOT EXISTS products_3d (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        total_grams REAL NOT NULL,
+        price_per_kg INTEGER NOT NULL,
+        hours INTEGER NOT NULL DEFAULT 0,
+        minutes INTEGER NOT NULL DEFAULT 0,
+        cost INTEGER NOT NULL DEFAULT 0,
+        min_price INTEGER NOT NULL DEFAULT 0,
+        sale_price INTEGER NOT NULL DEFAULT 0,
+        profit INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );`,
     ],
   },
 ];

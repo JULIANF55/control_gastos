@@ -5,6 +5,8 @@ import {
   parseMoneyInput,
   formatCompactCOP,
   addMonthsToDate,
+  addDaysISO,
+  getTodayISO,
 } from '../utils/format.js';
 import { renderBrandBadge } from '../utils/logos.js';
 import { saveOnboardingData } from '../db/database.js';
@@ -78,24 +80,31 @@ function createInitialState() {
     foodDay: null,
     // Paso 6: Servicios [{ id, name, amount, day, bg, fg, short }]
     services: [],
-    // Paso 7: Saldos iniciales (solo cuentas reales; TC por cupo total y disponible)
+    // Paso 7: Saldos iniciales (solo cuentas reales; 2 CDT de 30 días + TC por cupo total y disponible)
     nequiBalance: 0,
     bancolombiaBalance: 0,
     efectivoBalance: 0,
-    cdtOpened: false,
-    cdtAmount: 0,
-    cdtTermMonths: '',
-    cdtRate: '',
-    cdtMaturityDate: '',
+    cdtNegOpened: false,
+    cdtNegAmount: 0,
+    cdtNegRate: '',
+    cdtNegMaturityDate: '',
+    cdtEstOpened: false,
+    cdtEstAmount: 0,
+    cdtEstRate: '',
+    cdtEstMaturityDate: '',
     tcLimit: 0,
     tcAvailable: 0,
     tcCutDay: 15,
     tcPayDay: 30,
-    // Paso 9: Meta
-    goalName: 'Mi meta de ahorro',
+    // Paso 9: Dos metas vinculadas a sus CDT (Negocio + Estudio cada 6 meses)
+    goalName: 'Meta Negocio',
     goalAmount: 0,
     goalMonths: 12,
-    goalImage: 'ahorro',
+    goalImage: 'tech3d',
+    studyEnabled: true,
+    studyName: 'Semestre Estudio',
+    studyAmount: 0,
+    studyImage: 'ahorro',
     // Paso 10: Propuestas
     selectedPlan: 'balanced',
     julifor3dEstimate: '',
@@ -587,21 +596,26 @@ export function mountOnboarding(hostEl, { onCompleted }) {
   const renderStep7Balances = () => {
     const tcDebt = getTcDebt(st);
     const tcErr = isTcInvalid(st);
-    const totalAssets =
+    const cdtTotal =
+      (st.cdtNegOpened ? Number(st.cdtNegAmount) || 0 : 0) +
+      (st.cdtEstOpened ? Number(st.cdtEstAmount) || 0 : 0);
+    const liquidAssets =
       (Number(st.nequiBalance) || 0) +
       (Number(st.bancolombiaBalance) || 0) +
-      (Number(st.efectivoBalance) || 0) +
-      (st.cdtOpened ? Number(st.cdtAmount) || 0 : 0);
-    const netWorth = totalAssets - tcDebt;
+      (Number(st.efectivoBalance) || 0);
+    const netWorth = liquidAssets + cdtTotal - tcDebt;
 
     return `
       <div class="ob-step-anim">
         <h1 class="ob-title">Saldos iniciales</h1>
-        <p class="ob-subtitle">Solo tus cuentas reales. La deuda de la tarjeta resta al patrimonio.</p>
+        <p class="ob-subtitle">Solo cuentas reales. Tus metas se vincularán a CDT Negocio y CDT Estudio.</p>
 
         <div class="kpi-box" style="text-align:center;margin-bottom:12px;">
           <div class="kpi-box__label">Patrimonio inicial calculado</div>
           <div class="kpi-box__value" id="ob-net-worth-live" style="font-size:1.35rem;color:var(--accent-text);">${formatCOP(netWorth)}</div>
+          <div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">
+            Disponible (sin CDT): <strong>${formatCOP(liquidAssets - tcDebt)}</strong> · Inmovilizado CDT: <strong>${formatCOP(cdtTotal)}</strong>
+          </div>
         </div>
 
         <div class="card">
@@ -622,36 +636,64 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         <div class="card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
             <div>
-              <div style="font-weight:800;font-size:0.95rem;">CDT Bancolombia</div>
-              <div style="font-size:0.75rem;color:var(--text-muted);">Opcional · Aún puedes dejarlo sin abrir</div>
+              <div style="font-weight:800;font-size:0.95rem;">CDT Negocio (30 días)</div>
+              <div style="font-size:0.74rem;color:var(--text-muted);">Inversión Virtual · Desde COP$500.000</div>
             </div>
-            <button type="button" class="btn btn--soft btn--sm" data-toggle-cdt>
-              ${st.cdtOpened ? 'Ya lo tengo' : 'Aún no lo abro'}
+            <button type="button" class="btn btn--soft btn--sm" data-toggle-cdt="neg">
+              ${st.cdtNegOpened ? 'Ya lo tengo' : 'Aún no lo abro'}
             </button>
           </div>
           ${
-            st.cdtOpened
+            st.cdtNegOpened
               ? `
             <div class="field">
-              <label>Monto del CDT (COP$)</label>
-              <input class="input" type="text" inputmode="numeric" data-bal="cdtAmount" placeholder="0" value="${st.cdtAmount ? formatNumberDots(st.cdtAmount) : ''}" />
+              <label>Monto actual CDT Negocio (COP$)</label>
+              <input class="input" type="text" inputmode="numeric" data-bal="cdtNegAmount" placeholder="0" value="${st.cdtNegAmount ? formatNumberDots(st.cdtNegAmount) : ''}" />
             </div>
             <div class="field-grid">
-              <div class="field">
-                <label>Plazo (meses, opcional)</label>
-                <input class="input" type="number" inputmode="numeric" data-text="cdtTermMonths" placeholder="Ej: 6" value="${st.cdtTermMonths}" />
-              </div>
-              <div class="field">
+              <div class="field" style="margin-bottom:0;">
                 <label>Tasa % E.A. (opcional)</label>
-                <input class="input" type="number" inputmode="decimal" step="0.1" data-text="cdtRate" placeholder="Ej: 10.5" value="${st.cdtRate}" />
+                <input class="input" type="number" inputmode="decimal" step="0.01" data-text="cdtNegRate" placeholder="Ver en app" value="${st.cdtNegRate}" />
               </div>
-            </div>
-            <div class="field" style="margin-bottom:0;">
-              <label>Fecha de vencimiento (opcional)</label>
-              <input class="input" type="date" data-text="cdtMaturityDate" value="${st.cdtMaturityDate}" />
+              <div class="field" style="margin-bottom:0;">
+                <label>Vencimiento real</label>
+                <input class="input" type="date" data-text="cdtNegMaturityDate" value="${st.cdtNegMaturityDate || addDaysISO(getTodayISO(), 30)}" />
+              </div>
             </div>
           `
-              : `<div style="font-size:0.78rem;color:var(--text-secondary);">Cuando decidas abrirlo o aportarle en el futuro, se registrará como transferencia sin contarse como gasto.</div>`
+              : `<div style="font-size:0.77rem;color:var(--text-secondary);">Se creará en COP$0 para vincularlo a tu Meta Negocio. Cada aporte mensual se registra como transferencia.</div>`
+          }
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+            <div>
+              <div style="font-weight:800;font-size:0.95rem;">CDT Estudio (30 días)</div>
+              <div style="font-size:0.74rem;color:var(--text-muted);">Inversión Virtual · Desde COP$500.000</div>
+            </div>
+            <button type="button" class="btn btn--soft btn--sm" data-toggle-cdt="est">
+              ${st.cdtEstOpened ? 'Ya lo tengo' : 'Aún no lo abro'}
+            </button>
+          </div>
+          ${
+            st.cdtEstOpened
+              ? `
+            <div class="field">
+              <label>Monto actual CDT Estudio (COP$)</label>
+              <input class="input" type="text" inputmode="numeric" data-bal="cdtEstAmount" placeholder="0" value="${st.cdtEstAmount ? formatNumberDots(st.cdtEstAmount) : ''}" />
+            </div>
+            <div class="field-grid">
+              <div class="field" style="margin-bottom:0;">
+                <label>Tasa % E.A. (opcional)</label>
+                <input class="input" type="number" inputmode="decimal" step="0.01" data-text="cdtEstRate" placeholder="Ver en app" value="${st.cdtEstRate}" />
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label>Vencimiento real</label>
+                <input class="input" type="date" data-text="cdtEstMaturityDate" value="${st.cdtEstMaturityDate || addDaysISO(getTodayISO(), 30)}" />
+              </div>
+            </div>
+          `
+              : `<div style="font-size:0.77rem;color:var(--text-secondary);">Se creará en COP$0 para vincularlo a tu Meta Estudio (ciclo cada 6 meses).</div>`
           }
         </div>
 
@@ -780,6 +822,13 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     const sliderColor = getSliderColor(st.goalAmount);
     const targetEta = addMonthsToDate(st.goalMonths);
 
+    const { available } = getCategoryTotals(st);
+    const negSaved = st.cdtNegOpened ? Number(st.cdtNegAmount) || 0 : 0;
+    const negMonthly = st.goalAmount > 0 ? Math.ceil(Math.max(0, st.goalAmount - negSaved) / Math.max(1, st.goalMonths)) : 0;
+    const studyMonthly = st.studyAmount > 0 ? Math.ceil(st.studyAmount / 6) : 0;
+    const totalMonthlyGoals = negMonthly + studyMonthly;
+    const exceedsAvailable = totalMonthlyGoals > 0 && totalMonthlyGoals > available;
+
     const imgsHtml = GOAL_IMAGES.map(
       (img) => `
       <button type="button" class="goal-img-opt ${st.goalImage === img.key ? 'is-selected' : ''}" data-goal-img="${img.key}">
@@ -792,15 +841,20 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     return `
       <div class="ob-step-anim">
         <h1 class="ob-title">¿Cuánto quieres lograr ahorrar?</h1>
-        <p class="ob-subtitle">Mueve la barra o escribe el monto exacto de tu meta</p>
+        <p class="ob-subtitle">Puedes crear tus dos metas vinculadas a CDT Negocio y CDT Estudio</p>
 
         <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:0.95rem;">1. Meta Negocio</strong>
+            <span class="day-group__badge day-group__badge--accent">CDT Negocio</span>
+          </div>
+
           <div style="text-align:center;">
-            <div id="ob-goal-display" style="font-size:1.85rem;font-weight:900;font-variant-numeric:tabular-nums;color:${sliderColor};transition:color 180ms;">
+            <div id="ob-goal-display" style="font-size:1.7rem;font-weight:900;font-variant-numeric:tabular-nums;color:${sliderColor};transition:color 180ms;">
               ${formatCOP(st.goalAmount)}
             </div>
-            <div style="font-size:0.78rem;color:var(--text-muted);" id="ob-goal-eta-hint">
-              Plazo objetivo: ${st.goalMonths} meses (${targetEta.label})
+            <div style="font-size:0.76rem;color:var(--text-muted);" id="ob-goal-eta-hint">
+              Plazo: ${st.goalMonths} meses (${targetEta.label}) · Aporte sugerido: ${formatCOP(negMonthly)}/mes
             </div>
           </div>
 
@@ -828,18 +882,48 @@ export function mountOnboarding(hostEl, { onCompleted }) {
             />
           </div>
 
-          <div class="field">
-            <label>Nombre de la meta</label>
-            <input id="ob-goal-name" class="input" type="text" placeholder="Ej: Fondo de tranquilidad, Moto, Viaje..." value="${st.goalName}" />
+          <div class="field-grid">
+            <div class="field">
+              <label>Nombre</label>
+              <input id="ob-goal-name" class="input" type="text" placeholder="Meta Negocio" value="${st.goalName}" />
+            </div>
+            <div class="field">
+              <label>Plazo (meses)</label>
+              <input id="ob-goal-months" class="input" type="number" inputmode="numeric" min="1" max="120" value="${st.goalMonths}" />
+            </div>
           </div>
 
-          <div class="field">
-            <label>Plazo (meses)</label>
-            <input id="ob-goal-months" class="input" type="number" inputmode="numeric" min="1" max="120" value="${st.goalMonths}" />
-          </div>
-
-          <div style="font-size:0.76rem;font-weight:700;color:var(--text-secondary);">Fondo local de la tarjeta</div>
+          <div style="font-size:0.74rem;font-weight:700;color:var(--text-secondary);">Fondo de Meta Negocio</div>
           <div class="goal-img-grid">${imgsHtml}</div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:0.95rem;">2. Meta Estudio (cada 6 meses)</strong>
+            <span class="day-group__badge">CDT Estudio</span>
+          </div>
+          <div class="field">
+            <label>Valor del semestre (estimado editable después)</label>
+            <input id="ob-study-amount" class="input" type="text" inputmode="numeric" placeholder="Ej: 2.400.000 (opcional)" value="${st.studyAmount > 0 ? formatNumberDots(st.studyAmount) : ''}" />
+          </div>
+          <div style="font-size:0.78rem;color:var(--text-secondary);" id="ob-study-monthly-hint">
+            Aporte mensual sugerido (valor ÷ 6): <strong>${formatCOP(studyMonthly)}/mes</strong>
+          </div>
+        </div>
+
+        <div class="kpi-box" style="margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;font-size:0.82rem;margin-bottom:4px;">
+            <span>Ahorro planeado metas (no gasto)</span>
+            <strong id="ob-goals-sum-live">${formatCOP(totalMonthlyGoals)}/mes</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:0.78rem;color:var(--text-muted);">
+            <span>Disponible para ahorrar (Paso 8)</span>
+            <strong>${formatCOP(available)}/mes</strong>
+          </div>
+        </div>
+
+        <div id="ob-goals-warn" class="ob-warning-box" style="display:${exceedsAvailable ? 'block' : 'none'};">
+          <strong>Atención:</strong> La suma de aportes (${formatCOP(totalMonthlyGoals)}/mes) supera tu disponible para ahorrar (${formatCOP(available)}/mes). Puedes ajustar plazos o valores.
         </div>
       </div>
     `;
@@ -939,7 +1023,9 @@ export function mountOnboarding(hostEl, { onCompleted }) {
       plans[0];
 
     const liquidNow = (Number(st.nequiBalance) || 0) + (Number(st.bancolombiaBalance) || 0) + (Number(st.efectivoBalance) || 0);
-    const cdtNow = st.cdtOpened ? Number(st.cdtAmount) || 0 : 0;
+    const cdtNow =
+      (st.cdtNegOpened ? Number(st.cdtNegAmount) || 0 : 0) +
+      (st.cdtEstOpened ? Number(st.cdtEstAmount) || 0 : 0);
     const debtNow = getTcDebt(st);
     const currentNet = liquidNow + cdtNow - debtNow;
 
@@ -1196,17 +1282,30 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         gradient: 'linear-gradient(135deg, #1D5E3A 0%, #34A064 100%)',
       },
       {
-        id: 'acc_cdt_bancolombia',
-        name: 'CDT Bancolombia',
+        id: 'acc_cdt_negocio',
+        name: 'CDT Negocio',
         type: 'cdt',
-        balance: st.cdtOpened ? Math.round(st.cdtAmount || 0) : 0,
-        tag: 'CDT',
-        color: '#1E75A8',
-        gradient: 'linear-gradient(135deg, #0D3B66 0%, #1E75A8 100%)',
-        cdt_opened: st.cdtOpened ? 1 : 0,
-        cdt_term_months: st.cdtTermMonths ? Number(st.cdtTermMonths) : null,
-        cdt_rate: st.cdtRate ? Number(st.cdtRate) : null,
-        cdt_maturity_date: st.cdtMaturityDate || null,
+        balance: st.cdtNegOpened ? Math.round(st.cdtNegAmount || 0) : 0,
+        tag: 'CDT 30d',
+        color: '#0D8088',
+        gradient: 'linear-gradient(135deg, #094D5C 0%, #1496A6 100%)',
+        cdt_opened: st.cdtNegOpened ? 1 : 0,
+        cdt_term_months: 1,
+        cdt_rate: st.cdtNegRate ? Number(st.cdtNegRate) : null,
+        cdt_maturity_date: st.cdtNegOpened ? (st.cdtNegMaturityDate || addDaysISO(getTodayISO(), 30)) : null,
+      },
+      {
+        id: 'acc_cdt_estudio',
+        name: 'CDT Estudio',
+        type: 'cdt',
+        balance: st.cdtEstOpened ? Math.round(st.cdtEstAmount || 0) : 0,
+        tag: 'CDT 30d',
+        color: '#1E60A8',
+        gradient: 'linear-gradient(135deg, #0D3B66 0%, #2563EB 100%)',
+        cdt_opened: st.cdtEstOpened ? 1 : 0,
+        cdt_term_months: 1,
+        cdt_rate: st.cdtEstRate ? Number(st.cdtEstRate) : null,
+        cdt_maturity_date: st.cdtEstOpened ? (st.cdtEstMaturityDate || addDaysISO(getTodayISO(), 30)) : null,
       },
       {
         id: 'acc_tc_bogota',
@@ -1305,25 +1404,47 @@ export function mountOnboarding(hostEl, { onCompleted }) {
       plans.find((p) => p.id === 'balanced') ||
       plans[0];
 
-    const goalTargetDate = addMonthsToDate(st.goalMonths).iso;
-    const goal =
-      st.goalAmount > 0
-        ? {
-            id: 'goal_primary',
-            name: (st.goalName || 'Mi meta de ahorro').trim(),
-            target_amount: st.goalAmount,
-            saved_amount: 0,
-            target_date: goalTargetDate,
-            image_key: st.goalImage || 'ahorro',
-            plan_type: chosen?.id || 'balanced',
-            monthly_contribution: chosen?.monthly || 0,
-          }
-        : null;
+    const goals = [];
+    if (st.goalAmount > 0) {
+      const negSaved = st.cdtNegOpened ? Math.round(st.cdtNegAmount || 0) : 0;
+      const negMonthly = Math.ceil(Math.max(0, st.goalAmount - negSaved) / Math.max(1, st.goalMonths));
+      goals.push({
+        id: 'goal_negocio',
+        name: (st.goalName || 'Meta Negocio').trim(),
+        target_amount: st.goalAmount,
+        saved_amount: negSaved,
+        target_date: addMonthsToDate(st.goalMonths).iso,
+        image_key: st.goalImage || 'tech3d',
+        plan_type: chosen?.id || 'balanced',
+        monthly_contribution: negMonthly,
+        account_id: 'acc_cdt_negocio',
+        goal_type: 'negocio',
+        recurring_months: 0,
+        cycle_number: 1,
+      });
+    }
+    if (st.studyAmount > 0) {
+      const estSaved = st.cdtEstOpened ? Math.round(st.cdtEstAmount || 0) : 0;
+      goals.push({
+        id: 'goal_estudio',
+        name: (st.studyName || 'Semestre Estudio').trim(),
+        target_amount: st.studyAmount,
+        saved_amount: estSaved,
+        target_date: addMonthsToDate(6).iso,
+        image_key: st.studyImage || 'ahorro',
+        plan_type: chosen?.id || 'balanced',
+        monthly_contribution: Math.ceil(st.studyAmount / 6),
+        account_id: 'acc_cdt_estudio',
+        goal_type: 'estudio',
+        recurring_months: 6,
+        cycle_number: 1,
+      });
+    }
 
     await saveOnboardingData({
       accounts,
       plannedItems,
-      goal,
+      goals,
       julifor3dEstimate: j3dExtra,
       selectedPlan: chosen?.id || 'balanced',
     });
@@ -1769,11 +1890,14 @@ export function mountOnboarding(hostEl, { onCompleted }) {
       const updateBalancesUI = () => {
         const debt = getTcDebt(st);
         const invalid = isTcInvalid(st);
+        const cdtSum =
+          (st.cdtNegOpened ? Number(st.cdtNegAmount) || 0 : 0) +
+          (st.cdtEstOpened ? Number(st.cdtEstAmount) || 0 : 0);
         const total =
           (Number(st.nequiBalance) || 0) +
           (Number(st.bancolombiaBalance) || 0) +
           (Number(st.efectivoBalance) || 0) +
-          (st.cdtOpened ? Number(st.cdtAmount) || 0 : 0) -
+          cdtSum -
           debt;
 
         const netEl = hostEl.querySelector('#ob-net-worth-live');
@@ -1812,10 +1936,19 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         });
       });
 
-      hostEl.querySelector('[data-toggle-cdt]')?.addEventListener('click', () => {
-        st.cdtOpened = !st.cdtOpened;
-        if (!st.cdtOpened) st.cdtAmount = 0;
-        render();
+      hostEl.querySelectorAll('[data-toggle-cdt]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (btn.dataset.toggleCdt === 'neg') {
+            st.cdtNegOpened = !st.cdtNegOpened;
+            if (!st.cdtNegOpened) st.cdtNegAmount = 0;
+            else if (!st.cdtNegMaturityDate) st.cdtNegMaturityDate = addDaysISO(getTodayISO(), 30);
+          } else {
+            st.cdtEstOpened = !st.cdtEstOpened;
+            if (!st.cdtEstOpened) st.cdtEstAmount = 0;
+            else if (!st.cdtEstMaturityDate) st.cdtEstMaturityDate = addDaysISO(getTodayISO(), 30);
+          }
+          render();
+        });
       });
     }
 
@@ -1826,7 +1959,33 @@ export function mountOnboarding(hostEl, { onCompleted }) {
       const display = hostEl.querySelector('#ob-goal-display');
       const monthsInput = hostEl.querySelector('#ob-goal-months');
       const etaHint = hostEl.querySelector('#ob-goal-eta-hint');
+      const studyInput = hostEl.querySelector('#ob-study-amount');
+      const studyHint = hostEl.querySelector('#ob-study-monthly-hint');
+      const sumLive = hostEl.querySelector('#ob-goals-sum-live');
+      const warnBox = hostEl.querySelector('#ob-goals-warn');
       const sliderMax = 30000000;
+
+      const updateGoalsSummary = () => {
+        const { available } = getCategoryTotals(st);
+        const negSaved = st.cdtNegOpened ? Number(st.cdtNegAmount) || 0 : 0;
+        const negMonthly = st.goalAmount > 0 ? Math.ceil(Math.max(0, st.goalAmount - negSaved) / Math.max(1, st.goalMonths)) : 0;
+        const studyMonthly = st.studyAmount > 0 ? Math.ceil(st.studyAmount / 6) : 0;
+        const totalMonthly = negMonthly + studyMonthly;
+        if (etaHint) {
+          etaHint.textContent = `Plazo: ${st.goalMonths} meses (${addMonthsToDate(st.goalMonths).label}) · Aporte sugerido: ${formatCOP(negMonthly)}/mes`;
+        }
+        if (studyHint) {
+          studyHint.innerHTML = `Aporte mensual sugerido (valor ÷ 6): <strong>${formatCOP(studyMonthly)}/mes</strong>`;
+        }
+        if (sumLive) sumLive.textContent = `${formatCOP(totalMonthly)}/mes`;
+        if (warnBox) {
+          const over = totalMonthly > 0 && totalMonthly > available;
+          warnBox.style.display = over ? 'block' : 'none';
+          if (over) {
+            warnBox.innerHTML = `<strong>Atención:</strong> La suma de aportes (${formatCOP(totalMonthly)}/mes) supera tu disponible para ahorrar (${formatCOP(available)}/mes). Puedes ajustar plazos o valores.`;
+          }
+        }
+      };
 
       const syncGoalVisuals = (fromSlider) => {
         const color = getSliderColor(st.goalAmount);
@@ -1852,6 +2011,7 @@ export function mountOnboarding(hostEl, { onCompleted }) {
           prefix.classList.toggle('ob-money-prefix--pale', !active);
           prefix.style.color = active ? color : '';
         }
+        updateGoalsSummary();
       };
 
       slider?.addEventListener('input', () => {
@@ -1865,15 +2025,19 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         syncGoalVisuals(false);
       });
 
+      studyInput?.addEventListener('input', () => {
+        st.studyAmount = parseMoneyInput(studyInput.value);
+        studyInput.value = st.studyAmount > 0 ? formatNumberDots(st.studyAmount) : '';
+        updateGoalsSummary();
+      });
+
       hostEl.querySelector('#ob-goal-name')?.addEventListener('input', (e) => {
         st.goalName = e.target.value;
       });
 
       monthsInput?.addEventListener('input', () => {
         st.goalMonths = Math.min(120, Math.max(1, Number(monthsInput.value) || 1));
-        if (etaHint) {
-          etaHint.textContent = `Plazo objetivo: ${st.goalMonths} meses (${addMonthsToDate(st.goalMonths).label})`;
-        }
+        updateGoalsSummary();
       });
 
       hostEl.querySelectorAll('[data-goal-img]').forEach((btn) => {

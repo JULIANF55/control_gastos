@@ -101,6 +101,58 @@ export function getWeekdayDatesInMonth(year, monthIndex, weekdayMon1to7) {
   return result;
 }
 
+/**
+ * Suma días exactos de calendario a una fecha ISO YYYY-MM-DD (útil para CDT 30 días).
+ */
+export function addDaysISO(isoDate, days = 30) {
+  const [y, m, d] = String(isoDate || getTodayISO()).split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  dt.setDate(dt.getDate() + Number(days || 0));
+  return formatISODate(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+
+/**
+ * Suma meses a una fecha ISO YYYY-MM-DD (útil para ciclos semestrales de 6 meses).
+ */
+export function addMonthsToISO(isoDate, months = 6) {
+  const [y, m, d] = String(isoDate || getTodayISO()).split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1 + Number(months || 0), d || 1);
+  return formatISODate(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+
+/**
+ * Diferencia en días enteros (targetIso - baseIso). Negativo si ya venció.
+ */
+export function diffDaysISO(targetIso, baseIso = getTodayISO()) {
+  if (!targetIso) return null;
+  const [ty, tm, td] = String(targetIso).split('-').map(Number);
+  const [by, bm, bd] = String(baseIso).split('-').map(Number);
+  const t = new Date(ty, (tm || 1) - 1, td || 1);
+  const b = new Date(by, (bm || 1) - 1, bd || 1);
+  return Math.round((t.getTime() - b.getTime()) / 86400000);
+}
+
+/**
+ * Meses restantes (mínimo 1) desde hoy hasta una fecha ISO YYYY-MM-DD.
+ */
+export function monthsRemainingUntilISO(targetIso) {
+  if (!targetIso) return 1;
+  const [ty, tm, td] = String(targetIso).split('-').map(Number);
+  const nowD = new Date();
+  const diffMonths = (ty - nowD.getFullYear()) * 12 + ((tm - 1) - nowD.getMonth()) + (td >= nowD.getDate() ? 0 : -1);
+  return Math.max(1, diffMonths);
+}
+
+/**
+ * Formatea YYYY-MM-DD como "25 de diciembre de 2026".
+ */
+export function formatFullDateISO(isoDate) {
+  if (!isoDate) return 'Sin fecha';
+  const [y, m, d] = String(isoDate).split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  return `${d} de ${MONTHS_LONG[m - 1]} de ${y}`;
+}
+
 export function shiftMonth(year, monthIndex, delta) {
   const d = new Date(year, monthIndex + delta, 1);
   return { year: d.getFullYear(), month: d.getMonth() };

@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
 import { DEFAULT_CATEGORIES, MIGRATIONS } from './schema.js';
+import { addDaysISO, addMonthsToISO, getTodayISO } from '../utils/format.js';
 
 const DB_NAME = 'jfinanzas_db';
 const WEB_STORE_KEY = 'jfinanzas_web_db_v1';
@@ -22,6 +23,7 @@ function createEmptyWebStore() {
     planned_items: [],
     transactions: [],
     goals: [],
+    products_3d: [],
     print_quotes: [],
     reminders: [],
   };
@@ -40,8 +42,12 @@ function loadWebStore() {
       ...createEmptyWebStore(),
       ...parsed,
     };
-    if (!webStore.categories || webStore.categories.length === 0) {
-      webStore.categories = DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+    // Asegurar categorías por defecto nuevas (ej: cdt_yield)
+    const existingCatIds = new Set((webStore.categories || []).map((c) => c.id));
+    for (const cat of DEFAULT_CATEGORIES) {
+      if (!existingCatIds.has(cat.id)) {
+        webStore.categories.push({ ...cat });
+      }
     }
   } catch {
     webStore = createEmptyWebStore();
@@ -66,6 +72,146 @@ async function seedDefaultCategoriesNative() {
   }
 }
 
+/**
+ * Si un usuario actualiza desde Etapa 2/3 con el antiguo 'acc_cdt_bancolombia',
+ * asegura automáticamente las dos cuentas CDT: "CDT Negocio" y "CDT Estudio"
+ * sin perder ningún saldo ni dato previo.
+ */
+async function ensureTwoCdtAccountsIfOnboarded() {
+  const completed = await getSettingRaw('onboarding_completed', '0');
+  if (completed !== '1') return;
+
+  const cdtNegocioDefault = {
+    id: 'acc_cdt_negocio',
+    name: 'CDT Negocio',
+    type: 'cdt',
+    balance: 0,
+    tag: 'CDT 30d',
+    color: '#0D8088',
+    gradient: 'linear-gradient(135deg, #094D5C 0%, #1496A6 100%)',
+    cdt_opened: 0,
+    cdt_term_months: 1,
+    cdt_rate: null,
+    cdt_maturity_date: null,
+    active: 1,
+    sort_order: 4,
+  };
+
+  const cdtEstudioDefault = {
+    id: 'acc_cdt_estudio',
+    name: 'CDT Estudio',
+    type: 'cdt',
+    balance: 0,
+    tag: 'CDT 30d',
+    color: '#1E60A8',
+    gradient: 'linear-gradient(135deg, #0D3B66 0%, #2563EB 100%)',
+    cdt_opened: 0,
+    cdt_term_months: 1,
+    cdt_rate: null,
+    cdt_maturity_date: null,
+    active: 1,
+    sort_order: 5,
+  };
+
+  if (!isNative) {
+    const legacy = webStore.accounts.find((a) => a.id === 'acc_cdt_bancolombia' && a.active !== 0);
+    const hasNeg = webStore.accounts.some((a) => a.id === 'acc_cdt_negocio' && a.active !== 0);
+    const hasEst = webStore.accounts.some((a) => a.id === 'acc_cdt_estudio' && a.active !== 0);
+
+    if (!hasNeg) {
+      const migrated = legacy
+        ? {
+            ...cdtNegocioDefault,
+            balance: Number(legacy.balance) || 0,
+            cdt_opened: legacy.cdt_opened || (Number(legacy.balance) > 0 ? 1 : 0),
+            cdt_rate: legacy.cdt_rate ?? null,
+            cdt_maturity_date: legacy.cdt_maturity_date || null,
+          }
+        : cdtNegocioDefault;
+      webStore.accounts.push(migrated);
+    }
+    if (!hasEst) {
+      webStore.accounts.push(cdtEstudioDefault);
+    }
+    if (legacy) {
+      legacy.active = 0;
+      for (const tx of webStore.transactions) {
+        if (tx.account_id === 'acc_cdt_bancolombia') tx.account_id = 'acc_cdt_negocio';
+        if (tx.to_account_id === 'acc_cdt_bancolombia') tx.to_account_id = 'acc_cdt_negocio';
+      }
+    }
+    saveWebStore();
+    return;
+  }
+
+  const accRes = await db.query(`SELECT * FROM accounts`);
+  const allAccs = accRes.values || [];
+  const legacy = allAccs.find((a) => a.id === 'acc_cdt_bancolombia' && Number(a.active) !== 0);
+  const hasNeg = allAccs.some((a) => a.id === 'acc_cdt_negocio' && Number(a.active) !== 0);
+  const hasEst = allAccs.some((a) => a.id === 'acc_cdt_estudio' && Number(a.active) !== 0);
+
+  if (!hasNeg) {
+    const bal = legacy ? Math.round(Number(legacy.balance) || 0) : 0;
+    const opened = legacy ? (legacy.cdt_opened || (bal > 0 ? 1 : 0)) : 0;
+    await db.run(
+      `INSERT OR REPLACE INTO accounts (
+        id, name, type, balance, color, gradient, tag,
+        credit_limit, cut_day, pay_day,
+        cdt_opened, cdt_term_months, cdt_rate, cdt_maturity_date,
+        active, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, 1, ?, ?, 1, 4)`,
+      [
+        cdtNegocioDefault.id,
+        cdtNegocioDefault.name,
+        cdtNegocioDefault.type,
+        bal,
+        cdtNegocioDefault.color,
+        cdtNegocioDefault.gradient,
+        cdtNegocioDefault.tag,
+        opened,
+        legacy?.cdt_rate ?? null,
+        legacy?.cdt_maturity_date || null,
+      ]
+    );
+  }
+
+  if (!hasEst) {
+    await db.run(
+      `INSERT OR REPLACE INTO accounts (
+        id, name, type, balance, color, gradient, tag,
+        credit_limit, cut_day, pay_day,
+        cdt_opened, cdt_term_months, cdt_rate, cdt_maturity_date,
+        active, sort_order
+      ) VALUES (?, ?, ?, 0, ?, ?, ?, 0, NULL, NULL, 0, 1, NULL, NULL, 1, 5)`,
+      [
+        cdtEstudioDefault.id,
+        cdtEstudioDefault.name,
+        cdtEstudioDefault.type,
+        cdtEstudioDefault.color,
+        cdtEstudioDefault.gradient,
+        cdtEstudioDefault.tag,
+      ]
+    );
+  }
+
+  if (legacy) {
+    await db.run(`UPDATE transactions SET account_id = 'acc_cdt_negocio' WHERE account_id = 'acc_cdt_bancolombia'`);
+    await db.run(`UPDATE transactions SET to_account_id = 'acc_cdt_negocio' WHERE to_account_id = 'acc_cdt_bancolombia'`);
+    await db.run(`UPDATE accounts SET active = 0 WHERE id = 'acc_cdt_bancolombia'`);
+  }
+}
+
+async function getSettingRaw(key, fallback = null) {
+  if (!isNative) {
+    return Object.prototype.hasOwnProperty.call(webStore.settings, key)
+      ? webStore.settings[key]
+      : fallback;
+  }
+  const res = await db.query(`SELECT value FROM settings WHERE key = ?`, [key]);
+  if (res.values && res.values.length > 0) return res.values[0].value;
+  return fallback;
+}
+
 async function runNativeMigrations() {
   await db.execute(
     `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);`
@@ -85,6 +231,7 @@ async function runNativeMigrations() {
   }
 
   await seedDefaultCategoriesNative();
+  await ensureTwoCdtAccountsIfOnboarded();
 }
 
 export async function initDatabase() {
@@ -95,6 +242,7 @@ export async function initDatabase() {
   if (!isNative) {
     loadWebStore();
     initialized = true;
+    await ensureTwoCdtAccountsIfOnboarded();
     return;
   }
 
@@ -119,14 +267,7 @@ export function isUsingNativeSQLite() {
 
 export async function getSetting(key, fallback = null) {
   await initDatabase();
-  if (!isNative) {
-    return Object.prototype.hasOwnProperty.call(webStore.settings, key)
-      ? webStore.settings[key]
-      : fallback;
-  }
-  const res = await db.query(`SELECT value FROM settings WHERE key = ?`, [key]);
-  if (res.values && res.values.length > 0) return res.values[0].value;
-  return fallback;
+  return getSettingRaw(key, fallback);
 }
 
 export async function setSetting(key, value) {
@@ -167,6 +308,100 @@ export async function getAccounts() {
   return res.values || [];
 }
 
+export async function createAccount(acc) {
+  await initDatabase();
+  const id = acc.id || `acc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const record = {
+    id,
+    name: String(acc.name || '').trim(),
+    type: acc.type || 'bank',
+    balance: Math.round(Number(acc.balance) || 0),
+    color: acc.color || '#1864EB',
+    gradient: acc.gradient || 'linear-gradient(135deg, #1E293B 0%, #334155 100%)',
+    tag: acc.tag || 'Cuenta',
+    credit_limit: Math.round(Number(acc.credit_limit) || 0),
+    cut_day: acc.cut_day ?? null,
+    pay_day: acc.pay_day ?? null,
+    cdt_opened: acc.cdt_opened ? 1 : 0,
+    cdt_term_months: acc.cdt_term_months ?? null,
+    cdt_rate: acc.cdt_rate ?? null,
+    cdt_maturity_date: acc.cdt_maturity_date || null,
+    active: 1,
+    sort_order: acc.sort_order || 20,
+  };
+
+  if (!isNative) {
+    webStore.accounts.push(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO accounts (
+      id, name, type, balance, color, gradient, tag,
+      credit_limit, cut_day, pay_day,
+      cdt_opened, cdt_term_months, cdt_rate, cdt_maturity_date,
+      active, sort_order
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+    [
+      record.id,
+      record.name,
+      record.type,
+      record.balance,
+      record.color,
+      record.gradient,
+      record.tag,
+      record.credit_limit,
+      record.cut_day,
+      record.pay_day,
+      record.cdt_opened,
+      record.cdt_term_months,
+      record.cdt_rate,
+      record.cdt_maturity_date,
+      record.sort_order,
+    ]
+  );
+  return record;
+}
+
+export async function updateAccount(id, updates) {
+  await initDatabase();
+  if (!isNative) {
+    const acc = webStore.accounts.find((a) => a.id === id);
+    if (!acc) return null;
+    Object.assign(acc, updates);
+    if (acc.balance !== undefined) acc.balance = Math.round(Number(acc.balance) || 0);
+    if (acc.credit_limit !== undefined) acc.credit_limit = Math.round(Number(acc.credit_limit) || 0);
+    saveWebStore();
+    return acc;
+  }
+
+  const res = await db.query(`SELECT * FROM accounts WHERE id = ? LIMIT 1`, [id]);
+  const current = res.values?.[0];
+  if (!current) return null;
+  const next = { ...current, ...updates };
+  await db.run(
+    `UPDATE accounts SET
+      name = ?, balance = ?, credit_limit = ?, cut_day = ?, pay_day = ?,
+      cdt_opened = ?, cdt_term_months = ?, cdt_rate = ?, cdt_maturity_date = ?, active = ?
+     WHERE id = ?`,
+    [
+      String(next.name || '').trim(),
+      Math.round(Number(next.balance) || 0),
+      Math.round(Number(next.credit_limit) || 0),
+      next.cut_day ?? null,
+      next.pay_day ?? null,
+      next.cdt_opened ? 1 : 0,
+      next.cdt_term_months ?? null,
+      next.cdt_rate !== '' && next.cdt_rate !== null && next.cdt_rate !== undefined ? Number(next.cdt_rate) : null,
+      next.cdt_maturity_date || null,
+      next.active === 0 ? 0 : 1,
+      id,
+    ]
+  );
+  return next;
+}
+
 export async function getPlannedItems() {
   await initDatabase();
   if (!isNative) {
@@ -191,6 +426,11 @@ export async function getTransactionsByMonth(year, monthIndex) {
   return res.values || [];
 }
 
+export async function getBusinessTransactionsByMonth(year, monthIndex) {
+  const txs = await getTransactionsByMonth(year, monthIndex);
+  return txs.filter((t) => Number(t.is_business) === 1);
+}
+
 export async function getGoals() {
   await initDatabase();
   if (!isNative) {
@@ -200,6 +440,80 @@ export async function getGoals() {
   return res.values || [];
 }
 
+export async function upsertGoal(goal) {
+  await initDatabase();
+  const id = goal.id || `goal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const record = {
+    id,
+    name: String(goal.name || 'Meta de ahorro').trim(),
+    target_amount: Math.max(0, Math.round(Number(goal.target_amount) || 0)),
+    saved_amount: Math.max(0, Math.round(Number(goal.saved_amount) || 0)),
+    target_date: goal.target_date || null,
+    image_key: goal.image_key || 'ahorro',
+    plan_type: goal.plan_type || null,
+    monthly_contribution: Math.max(0, Math.round(Number(goal.monthly_contribution) || 0)),
+    account_id: goal.account_id || null,
+    goal_type: goal.goal_type || 'general',
+    recurring_months: Math.max(0, Number(goal.recurring_months) || 0),
+    cycle_number: Math.max(1, Number(goal.cycle_number) || 1),
+    created_at: goal.created_at || new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    const idx = webStore.goals.findIndex((g) => g.id === id);
+    if (idx >= 0) webStore.goals[idx] = record;
+    else webStore.goals.push(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO goals (
+      id, name, target_amount, saved_amount, target_date,
+      image_key, plan_type, monthly_contribution,
+      account_id, goal_type, recurring_months, cycle_number, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      target_amount = excluded.target_amount,
+      saved_amount = excluded.saved_amount,
+      target_date = excluded.target_date,
+      image_key = excluded.image_key,
+      plan_type = excluded.plan_type,
+      monthly_contribution = excluded.monthly_contribution,
+      account_id = excluded.account_id,
+      goal_type = excluded.goal_type,
+      recurring_months = excluded.recurring_months,
+      cycle_number = excluded.cycle_number`,
+    [
+      record.id,
+      record.name,
+      record.target_amount,
+      record.saved_amount,
+      record.target_date,
+      record.image_key,
+      record.plan_type,
+      record.monthly_contribution,
+      record.account_id,
+      record.goal_type,
+      record.recurring_months,
+      record.cycle_number,
+      record.created_at,
+    ]
+  );
+  return record;
+}
+
+export async function deleteGoal(id) {
+  await initDatabase();
+  if (!isNative) {
+    webStore.goals = webStore.goals.filter((g) => g.id !== id);
+    saveWebStore();
+    return;
+  }
+  await db.run(`DELETE FROM goals WHERE id = ?`, [id]);
+}
+
 /**
  * Guarda de manera limpia toda la configuración inicial de los 11 pasos.
  * Regla clave: lo guardado en planned_items es PLANEADO y no crea movimientos ni altera saldos iniciales.
@@ -207,17 +521,28 @@ export async function getGoals() {
 export async function saveOnboardingData({
   accounts = [],
   plannedItems = [],
+  goals = [],
   goal = null,
   julifor3dEstimate = null,
   selectedPlan = null,
 }) {
   await initDatabase();
   const nowIso = new Date().toISOString();
+  const goalList = goals.length > 0 ? goals : goal ? [goal] : [];
 
   if (!isNative) {
     webStore.accounts = accounts.map((a, idx) => ({ ...a, active: 1, sort_order: idx + 1 }));
     webStore.planned_items = plannedItems.map((p) => ({ ...p, active: 1, created_at: nowIso }));
-    webStore.goals = goal ? [{ ...goal, created_at: nowIso }] : [];
+    webStore.goals = goalList
+      .filter((g) => Number(g.target_amount) > 0)
+      .map((g) => ({
+        ...g,
+        account_id: g.account_id || null,
+        goal_type: g.goal_type || 'general',
+        recurring_months: Number(g.recurring_months) || 0,
+        cycle_number: Number(g.cycle_number) || 1,
+        created_at: nowIso,
+      }));
     webStore.settings.onboarding_completed = '1';
     if (julifor3dEstimate !== null && julifor3dEstimate !== '' && Number(julifor3dEstimate) > 0) {
       webStore.settings.julifor3d_estimated_monthly = String(Math.round(Number(julifor3dEstimate)));
@@ -229,7 +554,6 @@ export async function saveOnboardingData({
     return;
   }
 
-  // Reemplazo limpio de configuración inicial (en primera ejecución están vacías)
   await db.run(`DELETE FROM accounts`);
   await db.run(`DELETE FROM planned_items`);
   await db.run(`DELETE FROM goals`);
@@ -286,24 +610,9 @@ export async function saveOnboardingData({
     );
   }
 
-  if (goal && Number(goal.target_amount) > 0) {
-    await db.run(
-      `INSERT INTO goals (
-        id, name, target_amount, saved_amount, target_date,
-        image_key, plan_type, monthly_contribution, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        goal.id,
-        goal.name,
-        Math.round(Number(goal.target_amount) || 0),
-        Math.round(Number(goal.saved_amount) || 0),
-        goal.target_date || null,
-        goal.image_key || 'ahorro',
-        goal.plan_type || null,
-        Math.round(Number(goal.monthly_contribution) || 0),
-        nowIso,
-      ]
-    );
+  for (const g of goalList) {
+    if (!g || Number(g.target_amount) <= 0) continue;
+    await upsertGoal({ ...g, created_at: nowIso });
   }
 
   await setSetting('onboarding_completed', '1');
@@ -370,7 +679,6 @@ export async function addTransaction({
   if (cleanAmount <= 0) throw new Error('El valor debe ser mayor a COP$0');
   if (!account_id) throw new Error('Selecciona una cuenta');
 
-  // Evitar duplicados al marcar un pago planeado o salario
   if (planned_item_id && planned_period) {
     if (!isNative) {
       const dup = webStore.transactions.find(
@@ -397,7 +705,7 @@ export async function addTransaction({
     to_account_id,
     planned_item_id,
     planned_period,
-    date,
+    date: date || getTodayISO(),
     note: String(note || '').trim(),
     is_business: is_business ? 1 : 0,
     created_at: new Date().toISOString(),
@@ -434,6 +742,97 @@ export async function addTransaction({
   return { duplicate: false, transaction: tx };
 }
 
+/**
+ * Aporte mensual al CDT: se registra como TRANSFERENCIA (no gasto)
+ * y actualiza la fecha real de vencimiento (por defecto +30 días exactos).
+ */
+export async function recordCdtContribution({
+  fromAccountId,
+  cdtAccountId,
+  amount,
+  date = getTodayISO(),
+  newRate = null,
+  newMaturityDate = null,
+  note = 'Aporte al CDT',
+}) {
+  const res = await addTransaction({
+    type: 'transfer',
+    amount,
+    account_id: fromAccountId,
+    to_account_id: cdtAccountId,
+    date,
+    note,
+    is_business: 0,
+  });
+
+  const nextMaturity = newMaturityDate || addDaysISO(date, 30);
+  const updates = {
+    cdt_opened: 1,
+    cdt_term_months: 1,
+    cdt_maturity_date: nextMaturity,
+  };
+  if (newRate !== null && newRate !== '' && !Number.isNaN(Number(newRate))) {
+    updates.cdt_rate = Number(newRate);
+  }
+  await updateAccount(cdtAccountId, updates);
+  return { ...res, nextMaturity };
+}
+
+/**
+ * Rendimientos del CDT: se registran como INGRESO al CDT aparte del salario.
+ */
+export async function recordCdtYield({
+  cdtAccountId,
+  amount,
+  date = getTodayISO(),
+  note = 'Rendimientos CDT',
+}) {
+  return addTransaction({
+    type: 'income',
+    amount,
+    category_id: 'cdt_yield',
+    account_id: cdtAccountId,
+    date,
+    note,
+    is_business: 0,
+  });
+}
+
+/**
+ * Cierra un ciclo semestral de la Meta Estudio:
+ * registra el pago del semestre desde el CDT Estudio, incrementa el ciclo
+ * y programa el siguiente semestre (+6 meses) con el valor editable.
+ */
+export async function completeStudySemesterCycle({
+  goal,
+  paidAmount,
+  nextTargetAmount,
+  date = getTodayISO(),
+  note = 'Pago de semestre',
+}) {
+  const cdtId = goal.account_id || 'acc_cdt_estudio';
+  const cleanPaid = Math.abs(Math.round(Number(paidAmount) || 0));
+  if (cleanPaid > 0) {
+    await addTransaction({
+      type: 'expense',
+      amount: cleanPaid,
+      category_id: 'other_expense',
+      account_id: cdtId,
+      date,
+      note: `${note} (Ciclo ${goal.cycle_number || 1})`,
+      is_business: 0,
+    });
+  }
+
+  const nextDate = addMonthsToISO(goal.target_date || date, Number(goal.recurring_months) || 6);
+  return upsertGoal({
+    ...goal,
+    target_amount: Math.max(0, Math.round(Number(nextTargetAmount) || Number(goal.target_amount) || 0)),
+    target_date: nextDate,
+    cycle_number: (Number(goal.cycle_number) || 1) + 1,
+  });
+}
+
 export async function updateTransaction(id, updates) {
   await initDatabase();
   let oldTx = null;
@@ -457,7 +856,6 @@ export async function updateTransaction(id, updates) {
   };
   if (nextTx.amount <= 0) throw new Error('El valor debe ser mayor a COP$0');
 
-  // Revertir saldo anterior y aplicar saldo nuevo
   await applyBalanceDelta(oldTx, -1);
 
   if (!isNative) {
@@ -580,6 +978,75 @@ export async function deletePlannedItem(id) {
   await db.run(`DELETE FROM planned_items WHERE id = ?`, [id]);
 }
 
+/* ==========================================================================
+   Productos 3D guardados desde la Calculadora para Julifor3D
+   ========================================================================== */
+export async function getProducts3D() {
+  await initDatabase();
+  if (!isNative) {
+    return [...(webStore.products_3d || [])].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  }
+  const res = await db.query(`SELECT * FROM products_3d ORDER BY created_at DESC`);
+  return res.values || [];
+}
+
+export async function saveProduct3D(prod) {
+  await initDatabase();
+  const record = {
+    id: prod.id || `prod3d_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: String(prod.name || 'Producto 3D').trim(),
+    mode: prod.mode === 'multi' ? 'multi' : 'single',
+    total_grams: Number(prod.total_grams) || 0,
+    price_per_kg: Math.round(Number(prod.price_per_kg) || 0),
+    hours: Math.max(0, Math.round(Number(prod.hours) || 0)),
+    minutes: Math.max(0, Math.round(Number(prod.minutes) || 0)),
+    cost: Math.round(Number(prod.cost) || 0),
+    min_price: Math.round(Number(prod.min_price) || 0),
+    sale_price: Math.round(Number(prod.sale_price) || 0),
+    profit: Math.round(Number(prod.profit) || 0),
+    created_at: new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    if (!webStore.products_3d) webStore.products_3d = [];
+    webStore.products_3d.unshift(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO products_3d (
+      id, name, mode, total_grams, price_per_kg, hours, minutes,
+      cost, min_price, sale_price, profit, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      record.id,
+      record.name,
+      record.mode,
+      record.total_grams,
+      record.price_per_kg,
+      record.hours,
+      record.minutes,
+      record.cost,
+      record.min_price,
+      record.sale_price,
+      record.profit,
+      record.created_at,
+    ]
+  );
+  return record;
+}
+
+export async function deleteProduct3D(id) {
+  await initDatabase();
+  if (!isNative) {
+    webStore.products_3d = (webStore.products_3d || []).filter((p) => p.id !== id);
+    saveWebStore();
+    return;
+  }
+  await db.run(`DELETE FROM products_3d WHERE id = ?`, [id]);
+}
+
 /**
  * Borra absolutamente todos los datos del usuario en SQLite y localStorage.
  * Llamado únicamente tras doble confirmación explícita en Ajustes.
@@ -596,6 +1063,7 @@ export async function wipeAllData() {
   await db.run(`DELETE FROM transactions`);
   await db.run(`DELETE FROM planned_items`);
   await db.run(`DELETE FROM goals`);
+  await db.run(`DELETE FROM products_3d`);
   await db.run(`DELETE FROM print_quotes`);
   await db.run(`DELETE FROM reminders`);
   await db.run(`DELETE FROM accounts`);

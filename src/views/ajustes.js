@@ -133,12 +133,12 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               ${icon('chevron-right', { size: 18 })}
             </button>
 
-            <button class="settings-row" data-soon="Recordatorios de SOAT, tecnomecánica y mantenimiento (Etapa 6)">
+            <button class="settings-row" data-soon="Módulo Mi moto (kilometraje, bitácora, SOAT y tecnomecánica) planeado para la Etapa 7">
               <span class="settings-row__left">
                 <span class="settings-row__icon">${icon('wrench', { size: 18 })}</span>
                 <span>
-                  <div class="settings-row__title">Moto: SOAT, tecnomecánica y mantenimiento</div>
-                  <div class="settings-row__desc">Alertas locales sin internet</div>
+                  <div class="settings-row__title">Mi moto (bitácora, SOAT y tecnomecánica)</div>
+                  <div class="settings-row__desc">Planeado en Etapa 7 · Sin pestaña extra</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
@@ -178,7 +178,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v0.3.0 · Etapa 3 (Movimientos, calendario y alertas)<br />
+            JFinanzas v0.4.0 · CDT, Metas y Calculadora 3D<br />
             Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36
           </div>
         </div>

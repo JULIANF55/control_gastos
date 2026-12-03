@@ -24,6 +24,7 @@ import {
   updateTransaction,
   deleteTransaction,
 } from '../db/database.js';
+import { openCdtContributeModal, openCdtYieldModal } from './patrimonio.js';
 import { showToast } from '../components/toast.js';
 
 const now = new Date();
@@ -218,12 +219,40 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
     }
   }
 
+  // 3. Recordatorios de vencimiento real de cada CDT (fecha exacta del calendario)
+  for (const acc of accounts) {
+    if (acc.type !== 'cdt' || !acc.cdt_maturity_date) continue;
+    const [cy, cm, cd] = String(acc.cdt_maturity_date).split('-').map(Number);
+    if (cy === year && cm - 1 === monthIndex && cd) {
+      const isDueToday = isCurrentMonth && cd === todayDay;
+      const isDueOrOverdue = isPastMonth || (isCurrentMonth && cd <= todayDay);
+      datedItems.push({
+        id: `cdt_mat_${acc.id}_${acc.cdt_maturity_date}`,
+        cdtAccount: acc,
+        kind: 'cdt_maturity',
+        type: 'transfer',
+        day: cd,
+        isoDate: acc.cdt_maturity_date,
+        title: `Vencimiento ${acc.name}`,
+        detail: isDueToday
+          ? 'Vence hoy · Renovar y registrar rendimientos'
+          : isDueOrOverdue
+            ? 'Vencido · Renovar CDT y registrar rendimientos'
+            : 'Vencimiento real 30 días · Renovar CDT',
+        amount: Math.max(0, Number(acc.balance) || 0),
+        icon: 'landmark',
+        color: acc.color || '#0D8088',
+        overdue: isDueOrOverdue,
+      });
+    }
+  }
+
   return { datedItems, undatedPlanned, catMap, accMap };
 }
 
 function renderItemCard(item, monthIndex) {
   const dateSuffix = item.day ? ` · ${formatDayMonth(monthIndex, item.day)}` : '';
-  const isAlert = item.kind === 'pending_expense' && item.overdue;
+  const isAlert = (item.kind === 'pending_expense' || item.kind === 'cdt_maturity') && item.overdue;
   const isPendingIncome = item.kind === 'pending_income';
   const itemClass = isAlert
     ? 'tx-item tx-item--alert'
@@ -243,6 +272,13 @@ function renderItemCard(item, monthIndex) {
     actionBtnHtml = `<button class="btn ${isAlert ? 'btn--danger' : 'btn--soft'} btn--sm" data-settle-id="${item.id}">Marcar como pagado</button>`;
   } else if (item.kind === 'pending_income') {
     actionBtnHtml = `<button class="btn btn--income btn--sm" data-settle-id="${item.id}">Marcar como recibido</button>`;
+  } else if (item.kind === 'cdt_maturity') {
+    actionBtnHtml = `
+      <div style="display:flex;gap:4px;">
+        <button class="btn btn--primary btn--sm" data-cdt-quick-contrib="${item.cdtAccount.id}">Aporte</button>
+        <button class="btn btn--income btn--sm" data-cdt-quick-yield="${item.cdtAccount.id}">Rend.</button>
+      </div>
+    `;
   }
 
   const editableAttr = item.kind === 'registered' && item.type !== 'transfer' ? `data-edit-tx="${item.id}" style="cursor:pointer;"` : '';
@@ -406,8 +442,9 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories) {
     .filter((p) => p.type === 'income')
     .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
 
+  // Los rendimientos CDT se llevan aparte del salario
   const realPersonalIncome = transactions
-    .filter((t) => !t.is_business && t.type === 'income')
+    .filter((t) => !t.is_business && t.type === 'income' && t.category_id !== 'cdt_yield')
     .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
 
   const byCategory = new Map();
@@ -864,6 +901,22 @@ export async function renderMovimientosView(container, { openSettings, overlayRo
         });
       });
     });
+
+    overlayRoot.querySelectorAll('[data-cdt-quick-contrib]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cdt = monthData.accMap.get(btn.dataset.cdtQuickContrib);
+        if (cdt) openCdtContributeModal(overlayRoot, { cdtAccount: cdt, accounts, onSaved: reload, setCloseOverlay });
+      });
+    });
+
+    overlayRoot.querySelectorAll('[data-cdt-quick-yield]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cdt = monthData.accMap.get(btn.dataset.cdtQuickYield);
+        if (cdt) openCdtYieldModal(overlayRoot, { cdtAccount: cdt, onSaved: reload, setCloseOverlay });
+      });
+    });
   };
 
   const bodyHtml =
@@ -958,6 +1011,22 @@ export async function renderMovimientosView(container, { openSettings, overlayRo
         onSaved: reload,
         setCloseHook: setCloseOverlay,
       });
+    });
+  });
+
+  container.querySelectorAll('[data-cdt-quick-contrib]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cdt = monthData.accMap.get(btn.dataset.cdtQuickContrib);
+      if (cdt) openCdtContributeModal(overlayRoot, { cdtAccount: cdt, accounts, onSaved: reload, setCloseOverlay });
+    });
+  });
+
+  container.querySelectorAll('[data-cdt-quick-yield]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cdt = monthData.accMap.get(btn.dataset.cdtQuickYield);
+      if (cdt) openCdtYieldModal(overlayRoot, { cdtAccount: cdt, onSaved: reload, setCloseOverlay });
     });
   });
 
