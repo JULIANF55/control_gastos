@@ -1,6 +1,6 @@
 import { icon } from '../utils/icons.js';
 import { formatCOP, formatNumberDots, parseMoneyInput, getWeekdayLabel } from '../utils/format.js';
-import { ACCENT_OPTIONS, applyTheme, getSavedAccent, getSavedTheme } from '../state/theme.js';
+import { ACCENT_OPTIONS, applyTheme, getSavedAccent, getSavedTheme, initTheme } from '../state/theme.js';
 import {
   isUsingNativeSQLite,
   wipeAllData,
@@ -9,14 +9,33 @@ import {
   upsertPlannedItem,
   deletePlannedItem,
 } from '../db/database.js';
+import {
+  ensureNotificationPermission,
+  getNotificationPermissionStatus,
+  sendTestNotification,
+} from '../utils/notifications.js';
+import {
+  exportBackupToFile,
+  parseBackupFileText,
+  restoreBackupPayload,
+  summarizeBackup,
+} from '../utils/backup.js';
 import { showToast } from '../components/toast.js';
 
-export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChanged }) {
+export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChanged, onOpenMoto, resyncNotifications }) {
   let currentTheme = getSavedTheme();
   let currentAccent = getSavedAccent();
   let wipeStep = 0; // 0 = cerrado, 1 = primera confirmación, 2 = segunda confirmación
-  let subScreen = 'main'; // 'main' | 'planned'
-  let editingPlan = null; // null | object
+  let subScreen = 'main'; // 'main' | 'planned' | 'notifications' | 'backup'
+  let editingPlan = null;
+  let pendingImportPayload = null;
+
+  const close = () => {
+    overlayRoot.classList.remove('is-open');
+    overlayRoot.setAttribute('aria-hidden', 'true');
+    overlayRoot.innerHTML = '';
+    onClose?.();
+  };
 
   const renderMain = () => {
     const swatchesHtml = ACCENT_OPTIONS.map(
@@ -40,7 +59,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
             <h3 style="margin:0;font-size:1.05rem;">¿Borrar todos los datos?</h3>
           </div>
           <p style="font-size:0.86rem;color:var(--text-secondary);margin:0 0 16px;">
-            Esto eliminará salario, gastos planeados, cuentas, metas, movimientos de Julifor3D, recordatorios y volverá a la configuración inicial de 11 pasos.
+            Esto eliminará salario, gastos planeados, cuentas, CDT, metas, movimientos de Julifor3D, Mi moto y volverá a la configuración inicial.
           </p>
           <div class="quick-actions" style="margin-bottom:0;">
             <button class="btn btn--soft" data-wipe-cancel>Cancelar</button>
@@ -107,8 +126,8 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
 
           <div class="card">
             <div class="section-header" style="margin-top:0;">
-              <h3 class="section-title">Finanzas y moto</h3>
-              <span class="section-meta">Gestión local</span>
+              <h3 class="section-title">Gestión y herramientas</h3>
+              <span class="section-meta">100% offline</span>
             </div>
 
             <button class="settings-row" data-open-planned>
@@ -122,45 +141,34 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               ${icon('chevron-right', { size: 18 })}
             </button>
 
-            <button class="settings-row" data-soon="Edición de cuentas y metas disponible en la Etapa 4">
+            <button class="settings-row" data-open-moto>
               <span class="settings-row__left">
-                <span class="settings-row__icon">${icon('credit-card', { size: 18 })}</span>
+                <span class="settings-row__icon" style="color:#2B60C9;">${icon('bike', { size: 18 })}</span>
                 <span>
-                  <div class="settings-row__title">Editar cuentas y metas</div>
-                  <div class="settings-row__desc">Saldos, cupo tarjeta, CDT y metas (Etapa 4)</div>
+                  <div class="settings-row__title">Mi moto</div>
+                  <div class="settings-row__desc">Kilometraje, bitácora, avisos, SOAT y tecnomecánica</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
             </button>
 
-            <button class="settings-row" data-soon="Módulo Mi moto (kilometraje, bitácora, SOAT y tecnomecánica) planeado para la Etapa 7">
-              <span class="settings-row__left">
-                <span class="settings-row__icon">${icon('wrench', { size: 18 })}</span>
-                <span>
-                  <div class="settings-row__title">Mi moto (bitácora, SOAT y tecnomecánica)</div>
-                  <div class="settings-row__desc">Planeado en Etapa 7 · Sin pestaña extra</div>
-                </span>
-              </span>
-              ${icon('chevron-right', { size: 18 })}
-            </button>
-
-            <button class="settings-row" data-soon="Notificaciones y guía batería Xiaomi HyperOS (Etapa 6)">
+            <button class="settings-row" data-open-notifs>
               <span class="settings-row__left">
                 <span class="settings-row__icon">${icon('bell', { size: 18 })}</span>
                 <span>
                   <div class="settings-row__title">Notificaciones y batería Xiaomi</div>
-                  <div class="settings-row__desc">Día antes y mismo día · Evitar bloqueo en segundo plano</div>
+                  <div class="settings-row__desc">Permisos, avisos día antes/mismo día y guía HyperOS</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
             </button>
 
-            <button class="settings-row" data-soon="Exportar e importar copia de seguridad (Etapa 6)">
+            <button class="settings-row" data-open-backup>
               <span class="settings-row__left">
                 <span class="settings-row__icon">${icon('download', { size: 18 })}</span>
                 <span>
                   <div class="settings-row__title">Copia de seguridad (Exportar / Importar)</div>
-                  <div class="settings-row__desc">Respaldo local completo en archivo</div>
+                  <div class="settings-row__desc">Respaldo completo offline (incluye Mi moto y CDT)</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
@@ -178,7 +186,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v0.4.0 · CDT, Metas y Calculadora 3D<br />
+            JFinanzas v1.0.0 · Completo (Etapas 1–7)<br />
             Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36
           </div>
         </div>
@@ -189,6 +197,18 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
     overlayRoot.querySelector('[data-action="close-settings"]')?.addEventListener('click', close);
     overlayRoot.querySelector('[data-open-planned]')?.addEventListener('click', () => {
       subScreen = 'planned';
+      render();
+    });
+    overlayRoot.querySelector('[data-open-moto]')?.addEventListener('click', () => {
+      close();
+      onOpenMoto?.();
+    });
+    overlayRoot.querySelector('[data-open-notifs]')?.addEventListener('click', () => {
+      subScreen = 'notifications';
+      render();
+    });
+    overlayRoot.querySelector('[data-open-backup]')?.addEventListener('click', () => {
+      subScreen = 'backup';
       render();
     });
 
@@ -206,10 +226,6 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
         await applyTheme(currentTheme, currentAccent);
         render();
       });
-    });
-
-    overlayRoot.querySelectorAll('[data-soon]').forEach((btn) => {
-      btn.addEventListener('click', () => showToast(btn.dataset.soon));
     });
 
     overlayRoot.querySelector('[data-action="start-wipe"]')?.addEventListener('click', () => {
@@ -242,6 +258,204 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
         close();
         showToast('Todos los datos fueron borrados');
         onDataWiped?.();
+      });
+    }
+  };
+
+  const renderNotificationsScreen = async () => {
+    const status = await getNotificationPermissionStatus();
+    const isGranted = status === 'granted';
+
+    overlayRoot.innerHTML = `
+      <div class="sheet-backdrop sheet-backdrop--full">
+        <div class="sheet sheet--full">
+          <div class="sheet-header">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <button class="icon-btn" data-back-main aria-label="Volver">${icon('chevron-left', { size: 20 })}</button>
+              <h2 class="sheet-title">Notificaciones y Xiaomi</h2>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+              <strong>Estado del permiso</strong>
+              <span class="day-group__badge ${isGranted ? 'day-group__badge--accent' : 'day-group__badge--danger'}">
+                ${isGranted ? 'Permitido' : 'Pendiente / Bloqueado'}
+              </span>
+            </div>
+            <p style="font-size:0.81rem;color:var(--text-secondary);margin:0 0 12px;">
+              JFinanzas programa avisos locales 100% sin internet: <strong>día antes y mismo día</strong> para pagos, salario y vencimientos de CDT (ajustando días 29–31 al último día en meses cortos), además de los avisos de <strong>Mi moto</strong> (SOAT/tecnomecánica 30d y 7d antes y &lt;10% de km).
+            </p>
+            <div class="quick-actions" style="margin-bottom:8px;">
+              <button class="btn btn--primary" id="notif-req-btn">${icon('bell', { size: 16 })} Activar / Reprogramar</button>
+              <button class="btn btn--soft" id="notif-test-btn">Probar aviso</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-header" style="margin-top:0;">
+              <h3 class="section-title">Guía para Xiaomi Redmi Note 15 Pro 5G</h3>
+              <span class="section-meta">HyperOS / MIUI</span>
+            </div>
+            <p style="font-size:0.81rem;color:var(--text-secondary);margin:0 0 10px;">
+              Xiaomi suele suspender apps en segundo plano para ahorrar batería. Sigue estos 4 pasos una sola vez para que tus avisos lleguen siempre a tiempo:
+            </p>
+            <ol style="margin:0;padding-left:18px;font-size:0.82rem;color:var(--text-primary);display:flex;flex-direction:column;gap:8px;">
+              <li>Abre <strong>Ajustes del celular → Aplicaciones → Administrar aplicaciones → JFinanzas</strong>.</li>
+              <li>Entra a <strong>Ahorro de batería</strong> y elige <strong>Sin restricciones</strong>.</li>
+              <li>Activa <strong>Inicio automático en segundo plano</strong>.</li>
+              <li>Entra a <strong>Notificaciones</strong> y verifica que estén activas <strong>Mostrar notificaciones</strong> y <strong>Notificaciones flotantes</strong>.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    `;
+
+    overlayRoot.querySelector('[data-back-main]')?.addEventListener('click', () => {
+      subScreen = 'main';
+      render();
+    });
+
+    overlayRoot.querySelector('#notif-req-btn')?.addEventListener('click', async () => {
+      const ok = await ensureNotificationPermission();
+      if (!ok) {
+        showToast('Activa el permiso de notificaciones en los Ajustes del celular');
+        render();
+        return;
+      }
+      const res = await resyncNotifications?.();
+      showToast(`Notificaciones activas (${res?.scheduled ?? 0} avisos programados)`);
+      render();
+    });
+
+    overlayRoot.querySelector('#notif-test-btn')?.addEventListener('click', async () => {
+      const ok = await sendTestNotification();
+      showToast(ok ? 'Notificación de prueba enviada (llegará en 2–3 segundos)' : 'Permiso denegado');
+    });
+  };
+
+  const renderBackupScreen = () => {
+    const confirmImportModal = pendingImportPayload
+      ? (() => {
+          const s = summarizeBackup(pendingImportPayload);
+          return `
+            <div class="sheet-backdrop" data-imp-cancel>
+              <div class="modal-center" data-imp-stop>
+                <h3 style="margin:0 0 8px;font-size:1.05rem;">¿Restaurar copia de seguridad?</h3>
+                <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 10px;">
+                  Se reemplazarán los datos actuales por los del respaldo:
+                </p>
+                <div class="kpi-box" style="font-size:0.79rem;margin-bottom:14px;">
+                  Cuentas: <strong>${s.accounts}</strong> · Planeados: <strong>${s.planned}</strong><br />
+                  Movimientos: <strong>${s.transactions}</strong> · Metas: <strong>${s.goals}</strong><br />
+                  Productos 3D: <strong>${s.products3d}</strong> · Registros Mi moto: <strong>${s.motoLogs}</strong>
+                </div>
+                <div class="quick-actions" style="margin-bottom:0;">
+                  <button class="btn btn--soft" data-imp-cancel>Cancelar</button>
+                  <button class="btn btn--primary" id="imp-confirm-btn">${icon('check', { size: 16 })} Restaurar</button>
+                </div>
+              </div>
+            </div>
+          `;
+        })()
+      : '';
+
+    overlayRoot.innerHTML = `
+      <div class="sheet-backdrop sheet-backdrop--full">
+        <div class="sheet sheet--full">
+          <div class="sheet-header">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <button class="icon-btn" data-back-main aria-label="Volver">${icon('chevron-left', { size: 20 })}</button>
+              <h2 class="sheet-title">Copia de seguridad</h2>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-header" style="margin-top:0;">
+              <h3 class="section-title">Exportar respaldo local</h3>
+              <span class="section-meta">JSON offline</span>
+            </div>
+            <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 12px;">
+              Guarda una copia completa de tus cuentas, CDT, salario, gastos planeados, movimientos, metas, Julifor3D, productos 3D y todo el módulo <strong>Mi moto</strong>.
+            </p>
+            <button class="btn btn--primary btn--block" id="bk-export-btn">
+              ${icon('download', { size: 18 })} Exportar copia de seguridad
+            </button>
+          </div>
+
+          <div class="card">
+            <div class="section-header" style="margin-top:0;">
+              <h3 class="section-title">Importar respaldo</h3>
+              <span class="section-meta">Restauración completa</span>
+            </div>
+            <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 12px;">
+              Selecciona un archivo <code>JFinanzas-backup-....json</code> previamente exportado para restaurar todos tus datos sin internet.
+            </p>
+            <input id="bk-file-input" type="file" accept=".json,application/json" style="display:none;" />
+            <button class="btn btn--soft btn--block" id="bk-import-btn">
+              ${icon('upload', { size: 18 })} Seleccionar archivo de respaldo
+            </button>
+          </div>
+        </div>
+      </div>
+      ${confirmImportModal}
+    `;
+
+    overlayRoot.querySelector('[data-back-main]')?.addEventListener('click', () => {
+      subScreen = 'main';
+      pendingImportPayload = null;
+      render();
+    });
+
+    overlayRoot.querySelector('#bk-export-btn')?.addEventListener('click', async () => {
+      try {
+        const res = await exportBackupToFile();
+        showToast(`Respaldo creado: ${res.savedLocation}`, 3600);
+      } catch (err) {
+        showToast(err?.message || 'No se pudo exportar la copia de seguridad');
+      }
+    });
+
+    const fileInput = overlayRoot.querySelector('#bk-file-input');
+    overlayRoot.querySelector('#bk-import-btn')?.addEventListener('click', () => {
+      fileInput?.click();
+    });
+
+    fileInput?.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        pendingImportPayload = parseBackupFileText(text);
+        render();
+      } catch (err) {
+        showToast(err?.message || 'Archivo de respaldo inválido');
+      }
+    });
+
+    if (pendingImportPayload) {
+      overlayRoot.querySelectorAll('[data-imp-cancel]').forEach((el) => {
+        el.addEventListener('click', () => {
+          pendingImportPayload = null;
+          render();
+        });
+      });
+      overlayRoot.querySelector('[data-imp-stop]')?.addEventListener('click', (e) => e.stopPropagation());
+
+      overlayRoot.querySelector('#imp-confirm-btn')?.addEventListener('click', async () => {
+        try {
+          await restoreBackupPayload(pendingImportPayload);
+          pendingImportPayload = null;
+          await initTheme();
+          currentTheme = getSavedTheme();
+          currentAccent = getSavedAccent();
+          await resyncNotifications?.();
+          onChanged?.();
+          showToast('Copia de seguridad restaurada correctamente');
+          close();
+        } catch (err) {
+          showToast(err?.message || 'Error al restaurar copia de seguridad');
+        }
       });
     }
   };
@@ -282,7 +496,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
       const p = editingPlan;
       const isWeekly = p.frequency === 'weekly';
       const displayVal = isWeekly ? p.weekly_base || Math.round((p.amount || 0) / 4.33) : p.amount || 0;
-      const personalCats = categories.filter((c) => !c.id.startsWith('j3d_') && c.type === p.type);
+      const personalCats = categories.filter((c) => !c.id.startsWith('j3d_') && c.id !== 'cdt_yield' && c.type === p.type);
       const catOpts = personalCats
         .map((c) => `<option value="${c.id}" ${c.id === p.category_id ? 'selected' : ''}>${c.name}</option>`)
         .join('');
@@ -422,6 +636,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
         if (!editingPlan.id) return;
         await deletePlannedItem(editingPlan.id);
         editingPlan = null;
+        await resyncNotifications?.();
         showToast('Elemento planeado eliminado');
         onChanged?.();
         render();
@@ -453,7 +668,8 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
         };
         await upsertPlannedItem(payload);
         editingPlan = null;
-        showToast('Planeado guardado');
+        await resyncNotifications?.();
+        showToast('Planeado guardado y avisos actualizados');
         onChanged?.();
         render();
       });
@@ -463,18 +679,10 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
   const render = () => {
     overlayRoot.classList.add('is-open');
     overlayRoot.setAttribute('aria-hidden', 'false');
-    if (subScreen === 'planned') {
-      renderPlannedScreen();
-    } else {
-      renderMain();
-    }
-  };
-
-  const close = () => {
-    overlayRoot.classList.remove('is-open');
-    overlayRoot.setAttribute('aria-hidden', 'true');
-    overlayRoot.innerHTML = '';
-    onClose?.();
+    if (subScreen === 'planned') renderPlannedScreen();
+    else if (subScreen === 'notifications') renderNotificationsScreen();
+    else if (subScreen === 'backup') renderBackupScreen();
+    else renderMain();
   };
 
   render();
