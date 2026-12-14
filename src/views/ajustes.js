@@ -186,7 +186,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v1.0.0 · Completo (Etapas 1–7)<br />
+            JFinanzas v1.1.0 · Próximos pagos, doble fecha y Filamentos 3D<br />
             Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36
           </div>
         </div>

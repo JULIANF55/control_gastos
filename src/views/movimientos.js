@@ -6,6 +6,7 @@ import {
   getMonthShortLabel,
   getMonthLongLabel,
   formatDayMonth,
+  formatFullDateISO,
   formatISODate,
   getTodayISO,
   getWeekdayLabel,
@@ -20,6 +21,7 @@ import {
   getCategories,
   getPlannedItems,
   getTransactionsByMonth,
+  getSettledPlannedKeysForMonth,
   addTransaction,
   updateTransaction,
   deleteTransaction,
@@ -31,10 +33,17 @@ const now = new Date();
 const viewState = {
   year: now.getFullYear(),
   month: now.getMonth(),
-  subTab: 'movimientos', // 'calendario' | 'movimientos' | 'presupuesto'
+  subTab: 'movimientos', // 'calendario' | 'movimientos' | 'proximos' | 'presupuesto'
 };
 
-function renderTopHeader() {
+function formatShortISO(iso) {
+  if (!iso) return '';
+  const [, m, d] = String(iso).split('-').map(Number);
+  if (!m || !d) return iso;
+  return formatDayMonth(m - 1, d);
+}
+
+function renderTopHeader(upcomingCount) {
   const prev = shiftMonth(viewState.year, viewState.month, -1);
   const next = shiftMonth(viewState.year, viewState.month, 1);
 
@@ -56,38 +65,42 @@ function renderTopHeader() {
       <button class="month-btn month-btn--next" data-action="month-next">${getMonthShortLabel(next.year, next.month)}</button>
     </div>
 
-    <div class="segmented" role="tablist">
+    <div class="segmented segmented--four" role="tablist">
       <button class="segmented__btn ${viewState.subTab === 'calendario' ? 'is-active' : ''}" data-subtab="calendario" role="tab">
-        ${icon('calendar', { size: 15 })} Calendario
+        ${icon('calendar', { size: 16 })}
+        <span>Calendario</span>
       </button>
       <button class="segmented__btn ${viewState.subTab === 'movimientos' ? 'is-active' : ''}" data-subtab="movimientos" role="tab">
-        ${icon('list', { size: 15 })} Movimientos
+        ${icon('list', { size: 16 })}
+        <span>Movimientos</span>
+      </button>
+      <button class="segmented__btn ${viewState.subTab === 'proximos' ? 'is-active' : ''}" data-subtab="proximos" role="tab">
+        ${icon('clock', { size: 16 })}
+        <span>Próximos</span>
+        ${upcomingCount > 0 ? `<span class="seg-count-badge">${upcomingCount}</span>` : ''}
       </button>
       <button class="segmented__btn ${viewState.subTab === 'presupuesto' ? 'is-active' : ''}" data-subtab="presupuesto" role="tab">
-        ${icon('pie', { size: 15 })} Presupuesto
+        ${icon('pie', { size: 16 })}
+        <span>Presupuesto</span>
       </button>
     </div>
   `;
 }
 
-function buildMonthData(year, monthIndex, plannedItems, transactions, categories, accounts) {
+function buildMonthData(year, monthIndex, plannedItems, transactions, settledKeys, categories, accounts) {
   const catMap = new Map(categories.map((c) => [c.id, c]));
   const accMap = new Map(accounts.map((a) => [a.id, a]));
   const monthPeriodKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
 
-  // Conjunto de (planned_item_id + planned_period) ya marcados como pagados/recibidos
-  const settledKeys = new Set(
-    transactions
-      .filter((t) => t.planned_item_id && t.planned_period)
-      .map((t) => `${t.planned_item_id}::${t.planned_period}`)
-  );
-
   const today = new Date();
   const isCurrentMonth = today.getFullYear() === year && today.getMonth() === monthIndex;
   const isPastMonth = year < today.getFullYear() || (year === today.getFullYear() && monthIndex < today.getMonth());
+  const isFutureMonth = year > today.getFullYear() || (year === today.getFullYear() && monthIndex > today.getMonth());
   const todayDay = today.getDate();
 
-  const datedItems = [];
+  const registeredItems = [];
+  const pendingDueOrOverdue = []; // Hoy o vencidos sin marcar
+  const upcomingItems = []; // Futuros del mes (> hoy) o cualquier día en mes futuro
   const undatedPlanned = [];
 
   // 1. Movimientos reales del mes (solo personales; is_business se muestra en Julifor3D)
@@ -97,6 +110,8 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
     const acc = accMap.get(tx.account_id);
     const toAcc = tx.to_account_id ? accMap.get(tx.to_account_id) : null;
     const day = Number(String(tx.date || '').split('-')[2]) || 1;
+    const realDateShort = formatShortISO(tx.date);
+    const schedShort = tx.scheduled_date ? formatShortISO(tx.scheduled_date) : null;
 
     let detail = acc ? acc.name : 'Cuenta';
     if (tx.type === 'transfer') {
@@ -104,12 +119,20 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
     } else if (tx.type === 'expense' && acc?.type === 'credit_card') {
       detail = `${acc.name} · Gasto con tarjeta (aumenta deuda)`;
     } else if (tx.type === 'income') {
-      detail = `${acc?.name || 'Cuenta'} · Recibido`;
+      detail = `${acc?.name || 'Cuenta'} · Recibido el ${realDateShort}`;
     } else {
-      detail = `${acc?.name || 'Cuenta'} · Pagado`;
+      detail = `${acc?.name || 'Cuenta'} · Pagado el ${realDateShort}`;
     }
 
-    datedItems.push({
+    // Mostrar explícitamente para cuándo estaba programado si se marcó en una fecha distinta (o siempre que tenga scheduled_date)
+    if (schedShort) {
+      detail +=
+        tx.scheduled_date !== tx.date
+          ? ` · Programado: ${schedShort}`
+          : ` · Programado para ese día`;
+    }
+
+    registeredItems.push({
       id: tx.id,
       txRecord: tx,
       categoryId: tx.category_id,
@@ -123,8 +146,19 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
       icon: tx.type === 'transfer' ? 'movements' : cat.icon,
       color: tx.type === 'transfer' ? '#1864EB' : cat.color,
       overdue: false,
+      isFuture: false,
     });
   }
+
+  // Helper para clasificar ítems pendientes entre vencidos/hoy vs próximos
+  const pushPending = (entry) => {
+    const isFutureDay = isFutureMonth || (isCurrentMonth && entry.day > todayDay);
+    if (isFutureDay) {
+      upcomingItems.push({ ...entry, isFuture: true, overdue: false });
+    } else {
+      pendingDueOrOverdue.push({ ...entry, isFuture: false });
+    }
+  };
 
   // 2. Ítems planeados (mensuales y semanales que aparecen CADA semana del mes)
   for (const item of plannedItems) {
@@ -143,20 +177,21 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
         const isDueToday = isCurrentMonth && day === todayDay;
         const isDueOrOverdue = item.type === 'expense' && (isPastMonth || (isCurrentMonth && day <= todayDay));
 
-        datedItems.push({
+        pushPending({
           id: `${item.id}_${occIso}`,
           plannedItem: item,
           plannedPeriod: occIso,
+          categoryId: item.category_id,
           kind: item.type === 'income' ? 'pending_income' : 'pending_expense',
           type: item.type,
           day,
           isoDate: occIso,
           title: item.name,
           detail: isDueToday
-            ? `Semanal (${getWeekdayLabel(weekday)}) · Vence hoy`
+            ? `Semanal (${getWeekdayLabel(weekday)}) · Programado hoy`
             : isDueOrOverdue
               ? `Semanal (${getWeekdayLabel(weekday)}) · Vencido sin marcar`
-              : `Semanal (${getWeekdayLabel(weekday)}) · Pendiente`,
+              : `Semanal (${getWeekdayLabel(weekday)}) · Programado`,
           amount: item.type === 'income' ? Math.abs(weeklyAmount) : -Math.abs(weeklyAmount),
           icon: cat.icon,
           color: cat.color,
@@ -177,10 +212,11 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
       const isDueToday = isCurrentMonth && clampedDay === todayDay;
       const isDueOrOverdue = isExpense && (isPastMonth || (isCurrentMonth && clampedDay <= todayDay));
 
-      datedItems.push({
+      pushPending({
         id: `${item.id}_${monthPeriodKey}`,
         plannedItem: item,
         plannedPeriod: monthPeriodKey,
+        categoryId: item.category_id,
         kind: item.type === 'income' ? 'pending_income' : 'pending_expense',
         type: item.type,
         day: clampedDay,
@@ -190,12 +226,12 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
           item.type === 'income'
             ? isDueToday
               ? 'Día de pago · Pendiente por recibir'
-              : 'Planeado · Ingreso pendiente'
+              : 'Ingreso programado pendiente'
             : isDueToday
               ? 'Vence hoy · Sin marcar'
               : isDueOrOverdue
                 ? 'Vencido · Sin marcar'
-                : 'Pago planeado pendiente',
+                : 'Pago programado pendiente',
         amount: item.type === 'income' ? Math.abs(item.amount) : -Math.abs(item.amount),
         icon: cat.icon,
         color: cat.color,
@@ -206,6 +242,7 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
         id: `${item.id}_${monthPeriodKey}`,
         plannedItem: item,
         plannedPeriod: monthPeriodKey,
+        categoryId: item.category_id,
         kind: item.type === 'income' ? 'pending_income' : 'pending_expense',
         type: item.type,
         day: null,
@@ -227,7 +264,7 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
     if (cy === year && cm - 1 === monthIndex && cd) {
       const isDueToday = isCurrentMonth && cd === todayDay;
       const isDueOrOverdue = isPastMonth || (isCurrentMonth && cd <= todayDay);
-      datedItems.push({
+      pushPending({
         id: `cdt_mat_${acc.id}_${acc.cdt_maturity_date}`,
         cdtAccount: acc,
         kind: 'cdt_maturity',
@@ -248,7 +285,23 @@ function buildMonthData(year, monthIndex, plannedItems, transactions, categories
     }
   }
 
-  return { datedItems, undatedPlanned, catMap, accMap };
+  const allCalendarItems = [...registeredItems, ...pendingDueOrOverdue, ...upcomingItems];
+  const allPendingSettleable = [...pendingDueOrOverdue, ...upcomingItems, ...undatedPlanned].filter(
+    (it) => it.kind === 'pending_expense' || it.kind === 'pending_income'
+  );
+
+  return {
+    registeredItems,
+    pendingDueOrOverdue,
+    upcomingItems,
+    undatedPlanned,
+    allCalendarItems,
+    allPendingSettleable,
+    catMap,
+    accMap,
+    isCurrentMonth,
+    todayDay,
+  };
 }
 
 function renderItemCard(item, monthIndex) {
@@ -283,7 +336,6 @@ function renderItemCard(item, monthIndex) {
   }
 
   const editableAttr = item.kind === 'registered' && item.type !== 'transfer' ? `data-edit-tx="${item.id}" style="cursor:pointer;"` : '';
-
   const isTransportItem =
     item.categoryId === 'transport' || item.plannedItem?.category_id === 'transport';
 
@@ -303,23 +355,37 @@ function renderItemCard(item, monthIndex) {
   `;
 }
 
-function renderGroupedByDay(items, year, monthIndex) {
+/**
+ * Agrupa ítems por día en orden descendente (Hoy primero -> días anteriores)
+ * o ascendente (para Próximos pagos: del más cercano al más lejano).
+ */
+function renderGroupedByDay(items, year, monthIndex, { direction = 'desc', emptyText = '' } = {}) {
   if (items.length === 0) {
-    return `<div class="card card--subtle" style="text-align:center;color:var(--text-secondary);font-size:0.86rem;">No hay pagos programados ni movimientos registrados en este mes. Usa <strong>+ Gasto</strong> o <strong>+ Ingreso</strong> para registrar uno.</div>`;
+    return `<div class="card card--subtle" style="text-align:center;color:var(--text-secondary);font-size:0.86rem;">${emptyText}</div>`;
   }
 
   const today = new Date();
   const isCurrentMonth = today.getFullYear() === year && today.getMonth() === monthIndex;
   const todayDay = today.getDate();
 
-  const sorted = [...items].sort((a, b) => a.day - b.day);
+  const sorted = [...items].sort((a, b) => (direction === 'desc' ? b.day - a.day : a.day - b.day));
   const groups = new Map();
   for (const item of sorted) {
     if (!groups.has(item.day)) groups.set(item.day, []);
     groups.get(item.day).push(item);
   }
 
-  return Array.from(groups.entries())
+  const orderedEntries = Array.from(groups.entries());
+  // En modo descendente dentro del mes actual, garantizar que HOY salga de primero incluso si hubo un registro con fecha posterior
+  if (direction === 'desc' && isCurrentMonth) {
+    orderedEntries.sort(([dayA], [dayB]) => {
+      if (dayA === todayDay) return -1;
+      if (dayB === todayDay) return 1;
+      return dayB - dayA;
+    });
+  }
+
+  return orderedEntries
     .map(([day, dayItems]) => {
       const dateHeading = formatDayMonth(monthIndex, day);
       const isToday = isCurrentMonth && day === todayDay;
@@ -332,13 +398,13 @@ function renderGroupedByDay(items, year, monthIndex) {
       } else if (isToday) {
         badgeHtml = `<span class="day-group__badge day-group__badge--accent">Hoy</span>`;
       } else if (hasPending) {
-        badgeHtml = `<span class="day-group__badge">Pendiente</span>`;
+        badgeHtml = `<span class="day-group__badge">Programado</span>`;
       }
 
       return `
         <div class="day-group">
           <div class="day-group__header">
-            <span>${dateHeading}</span>
+            <span>${isToday ? `Hoy · ${dateHeading}` : dateHeading}</span>
             ${badgeHtml}
           </div>
           <div class="tx-list">
@@ -351,8 +417,94 @@ function renderGroupedByDay(items, year, monthIndex) {
 }
 
 function renderMovimientosSubTab(monthData) {
-  const { datedItems, undatedPlanned } = monthData;
-  const groupedHtml = renderGroupedByDay(datedItems, viewState.year, viewState.month);
+  const { registeredItems, pendingDueOrOverdue, upcomingItems, isCurrentMonth, todayDay } = monthData;
+
+  // En Movimientos: Hoy primero y bajando días anteriores (orden descendente).
+  // Los pagos futuros viven en "Próximos" para mantener Hoy arriba limpio.
+  const visibleNow = [...registeredItems, ...pendingDueOrOverdue];
+
+  // Si hoy no tiene movimientos pero estamos en el mes actual, mostramos una tarjeta sutil "Hoy" primero para confirmar la posición
+  const hasTodayItem = isCurrentMonth && visibleNow.some((it) => it.day === todayDay);
+  const todayBannerHtml =
+    isCurrentMonth && !hasTodayItem
+      ? `
+      <div class="day-group">
+        <div class="day-group__header">
+          <span>Hoy · ${formatDayMonth(viewState.month, todayDay)}</span>
+          <span class="day-group__badge day-group__badge--accent">Hoy</span>
+        </div>
+        <div class="card card--subtle" style="margin-bottom:0;font-size:0.82rem;color:var(--text-secondary);text-align:center;">
+          Sin movimientos ni pendientes para hoy.
+        </div>
+      </div>
+    `
+      : '';
+
+  const groupedHtml = renderGroupedByDay(visibleNow, viewState.year, viewState.month, {
+    direction: 'desc',
+    emptyText:
+      upcomingItems.length > 0
+        ? `No hay movimientos anteriores todavía. Tienes <strong>${upcomingItems.length} próximos pagos</strong> en la pestaña <strong>Próximos</strong>.`
+        : 'No hay movimientos registrados en este mes. Usa <strong>+ Gasto</strong> o <strong>+ Ingreso</strong>.',
+  });
+
+  const upcomingBannerHtml =
+    upcomingItems.length > 0
+      ? `
+      <button type="button" class="card card--subtle" data-subtab="proximos" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;margin-bottom:12px;">
+        <span style="display:flex;align-items:center;gap:10px;">
+          <span class="cat-chip" style="background:var(--accent);">${icon('clock', { size: 15 })}</span>
+          <span>
+            <strong style="font-size:0.88rem;display:block;color:var(--text-primary);">Próximos pagos (${upcomingItems.length})</strong>
+            <span style="font-size:0.75rem;color:var(--text-secondary);">Ver pagos programados y marcarlos antes si ya pagaste</span>
+          </span>
+        </span>
+        ${icon('chevron-right', { size: 18 })}
+      </button>
+    `
+      : '';
+
+  return `
+    <div class="quick-actions">
+      <button class="btn btn--expense" data-action="add-expense">
+        ${icon('minus', { size: 18 })} + Gasto
+      </button>
+      <button class="btn btn--income" data-action="add-income">
+        ${icon('plus', { size: 18 })} + Ingreso
+      </button>
+    </div>
+
+    ${upcomingBannerHtml}
+
+    <div class="section-header">
+      <h2 class="section-title">Movimientos · Hoy y anteriores</h2>
+      <span class="section-meta">${visibleNow.length} ítems</span>
+    </div>
+
+    ${todayBannerHtml}
+    ${groupedHtml}
+  `;
+}
+
+function renderProximosSubTab(monthData) {
+  const { upcomingItems, pendingDueOrOverdue, undatedPlanned } = monthData;
+  const overdueAlerts = pendingDueOrOverdue.filter((it) => it.overdue);
+
+  const overdueHtml =
+    overdueAlerts.length > 0
+      ? `
+      <div class="section-header" style="margin-top:0;">
+        <h2 class="section-title" style="color:var(--danger);">Pendientes de hoy / vencidos</h2>
+        <span class="section-meta">${overdueAlerts.length}</span>
+      </div>
+      ${renderGroupedByDay(overdueAlerts, viewState.year, viewState.month, { direction: 'asc' })}
+    `
+      : '';
+
+  const upcomingHtml = renderGroupedByDay(upcomingItems, viewState.year, viewState.month, {
+    direction: 'asc',
+    emptyText: `No quedan próximos pagos programados en ${getMonthShortLabel(viewState.year, viewState.month)}.`,
+  });
 
   const undatedHtml =
     undatedPlanned.length > 0
@@ -368,21 +520,18 @@ function renderMovimientosSubTab(monthData) {
       : '';
 
   return `
-    <div class="quick-actions">
-      <button class="btn btn--expense" data-action="add-expense">
-        ${icon('minus', { size: 18 })} + Gasto
-      </button>
-      <button class="btn btn--income" data-action="add-income">
-        ${icon('plus', { size: 18 })} + Ingreso
-      </button>
+    <div class="card card--subtle" style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:12px;">
+      Si pagas o recibes alguno <strong>antes de su fecha</strong>, pulsa <strong>Marcar como pagado / recibido</strong>: quedará registrado en el día real (hoy por defecto) indicando para cuándo estaba programado, <strong>sin duplicar</strong>.
     </div>
+
+    ${overdueHtml}
 
     <div class="section-header">
-      <h2 class="section-title">Movimientos y pendientes · ${getMonthShortLabel(viewState.year, viewState.month)}</h2>
-      <span class="section-meta">${datedItems.length} con fecha</span>
+      <h2 class="section-title">Próximos pagos · ${getMonthShortLabel(viewState.year, viewState.month)}</h2>
+      <span class="section-meta">${upcomingItems.length}</span>
     </div>
 
-    ${groupedHtml}
+    ${upcomingHtml}
     ${undatedHtml}
   `;
 }
@@ -395,7 +544,7 @@ function renderCalendarioSubTab(monthData) {
   const todayDay = today.getDate();
 
   const eventsByDay = {};
-  for (const item of monthData.datedItems) {
+  for (const item of monthData.allCalendarItems) {
     if (!eventsByDay[item.day]) eventsByDay[item.day] = [];
     eventsByDay[item.day].push(item);
   }
@@ -592,6 +741,9 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories) {
 
 /**
  * Abre modal para crear o editar un gasto/ingreso real, o para confirmar "Marcar como pagado / recibido".
+ * Regla clave al marcar un pago planeado (incluso adelantado):
+ * - La fecha real por defecto es HOY (editable por si pagaste ayer),
+ * - Se guarda scheduled_date = fecha programada original para mostrar ambas fechas y jamás duplicar.
  */
 function openTxSheet(overlayRoot, {
   mode, // 'add' | 'edit' | 'settle'
@@ -599,6 +751,7 @@ function openTxSheet(overlayRoot, {
   initialDate,
   existingTx = null,
   pendingItem = null,
+  availablePending = [],
   categories,
   accounts,
   onSaved,
@@ -616,9 +769,7 @@ function openTxSheet(overlayRoot, {
   setCloseHook?.(close);
 
   const isExpense = type === 'expense';
-  const filteredCats = categories.filter((c) => c.type === type && !c.id.startsWith('j3d_'));
-  // Para ingresos solo cuentas reales líquidas (no tarjeta de crédito ni CDT);
-  // para gastos todas las cuentas líquidas + Tarjeta de crédito (aumenta deuda)
+  const filteredCats = categories.filter((c) => c.type === type && !c.id.startsWith('j3d_') && c.id !== 'cdt_yield');
   const validAccounts = accounts.filter((a) =>
     isExpense ? a.type !== 'cdt' : a.type !== 'credit_card' && a.type !== 'cdt'
   );
@@ -641,8 +792,19 @@ function openTxSheet(overlayRoot, {
       ? pendingItem.plannedItem.account_id
       : validAccounts[0]?.id || '');
 
-  let dateVal = existingTx?.date || pendingItem?.isoDate || initialDate || getTodayISO();
-  let noteVal = existingTx?.note || pendingItem?.title || '';
+  // Al marcar como pagado/recibido (mode === 'settle'), la fecha real por defecto es HOY (editable)
+  const dateVal =
+    mode === 'edit'
+      ? existingTx?.date || getTodayISO()
+      : mode === 'settle'
+        ? getTodayISO()
+        : initialDate || getTodayISO();
+
+  const noteVal = existingTx?.note || pendingItem?.title || '';
+  const scheduledDateForSettle = mode === 'settle' ? pendingItem?.isoDate || null : existingTx?.scheduled_date || null;
+
+  // En modo + Gasto / + Ingreso manual, ofrecer vincular con pagos pendientes del mismo tipo para evitar duplicados
+  const linkablePending = mode === 'add' ? availablePending.filter((p) => p.type === type) : [];
 
   const titleText =
     mode === 'edit'
@@ -670,6 +832,33 @@ function openTxSheet(overlayRoot, {
 
   const selectedAccObj = validAccounts.find((a) => a.id === selectedAccId);
 
+  const scheduledInfoHtml = scheduledDateForSettle
+    ? `
+      <div class="card card--subtle" style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:12px;">
+        <strong>Programado para:</strong> ${formatFullDateISO(scheduledDateForSettle)}<br />
+        Elige abajo el <strong>día real</strong> en que ${isExpense ? 'pagaste' : 'recibiste'} (hoy por defecto). Se mostrarán ambas fechas y no se duplicará.
+      </div>
+    `
+    : '';
+
+  const linkPendingHtml =
+    linkablePending.length > 0
+      ? `
+      <div class="field">
+        <label>¿Corresponde a un pago programado? (evita duplicados)</label>
+        <select id="tx-link-planned" class="input">
+          <option value="">No, es un movimiento independiente</option>
+          ${linkablePending
+            .map(
+              (p) =>
+                `<option value="${p.id}">${p.title} · programado ${p.day ? formatShortISO(p.isoDate) : 'sin fecha'} (${formatCOP(Math.abs(p.amount))})</option>`
+            )
+            .join('')}
+        </select>
+      </div>
+    `
+      : '';
+
   overlayRoot.innerHTML = `
     <div class="sheet-backdrop" data-tx-backdrop>
       <div class="sheet">
@@ -677,6 +866,9 @@ function openTxSheet(overlayRoot, {
           <h2 class="sheet-title">${titleText}</h2>
           <button class="icon-btn" data-tx-close aria-label="Cerrar">${icon('x', { size: 18 })}</button>
         </div>
+
+        ${scheduledInfoHtml}
+        ${linkPendingHtml}
 
         <div class="field">
           <label>Valor (COP$)</label>
@@ -697,7 +889,7 @@ function openTxSheet(overlayRoot, {
         </div>
 
         <div class="field">
-          <label>Fecha</label>
+          <label>${mode === 'settle' ? (isExpense ? 'Fecha real del pago' : 'Fecha real en que te pagaron') : 'Fecha'}</label>
           <input id="tx-date" class="input" type="date" value="${dateVal}" />
         </div>
 
@@ -726,9 +918,29 @@ function openTxSheet(overlayRoot, {
   });
 
   const amtInput = overlayRoot.querySelector('#tx-amount');
+  const catSelect = overlayRoot.querySelector('#tx-category');
+  const noteInput = overlayRoot.querySelector('#tx-note');
+  const linkSelect = overlayRoot.querySelector('#tx-link-planned');
+
   amtInput?.addEventListener('input', () => {
     amountVal = parseMoneyInput(amtInput.value);
     amtInput.value = amountVal > 0 ? formatNumberDots(amountVal) : '';
+  });
+
+  // Si en + Gasto / + Ingreso el usuario selecciona un pago programado, autocompletar categoría, valor y nota
+  linkSelect?.addEventListener('change', () => {
+    const picked = linkablePending.find((p) => p.id === linkSelect.value);
+    if (!picked) return;
+    if (amtInput && !parseMoneyInput(amtInput.value)) {
+      amountVal = Math.abs(picked.amount);
+      amtInput.value = formatNumberDots(amountVal);
+    }
+    if (catSelect && picked.plannedItem?.category_id) {
+      catSelect.value = picked.plannedItem.category_id;
+    }
+    if (noteInput && !noteInput.value.trim()) {
+      noteInput.value = picked.title;
+    }
   });
 
   const accSelect = overlayRoot.querySelector('#tx-account');
@@ -754,10 +966,10 @@ function openTxSheet(overlayRoot, {
       amtInput?.focus();
       return;
     }
-    const catId = overlayRoot.querySelector('#tx-category')?.value || selectedCatId;
-    const accId = overlayRoot.querySelector('#tx-account')?.value || selectedAccId;
+    const catId = catSelect?.value || selectedCatId;
+    const accId = accSelect?.value || selectedAccId;
     const finalDate = overlayRoot.querySelector('#tx-date')?.value || getTodayISO();
-    const finalNote = (overlayRoot.querySelector('#tx-note')?.value || '').trim();
+    const finalNote = (noteInput?.value || '').trim();
 
     if (!accId) {
       showToast('No hay cuentas disponibles para registrar este movimiento');
@@ -779,23 +991,31 @@ function openTxSheet(overlayRoot, {
       return;
     }
 
+    const linkedPending =
+      mode === 'settle'
+        ? pendingItem
+        : linkSelect?.value
+          ? linkablePending.find((p) => p.id === linkSelect.value) || null
+          : null;
+
     const res = await addTransaction({
       type,
       amount: cleanAmt,
       category_id: catId,
       account_id: accId,
-      planned_item_id: pendingItem?.plannedItem?.id || null,
-      planned_period: pendingItem?.plannedPeriod || null,
+      planned_item_id: linkedPending?.plannedItem?.id || null,
+      planned_period: linkedPending?.plannedPeriod || null,
+      scheduled_date: linkedPending?.isoDate || null,
       date: finalDate,
-      note: finalNote || pendingItem?.title || '',
+      note: finalNote || linkedPending?.title || '',
       is_business: 0,
     });
 
     close();
     if (res.duplicate) {
       showToast('Este pago ya estaba marcado en este período');
-    } else if (mode === 'settle') {
-      showToast(isExpense ? 'Marcado como pagado y saldo actualizado' : 'Salario marcado como recibido');
+    } else if (linkedPending) {
+      showToast(isExpense ? 'Pagado y vinculado sin duplicar' : 'Ingreso recibido y vinculado sin duplicar');
     } else {
       showToast(isExpense ? 'Gasto registrado' : 'Ingreso registrado');
     }
@@ -804,16 +1024,26 @@ function openTxSheet(overlayRoot, {
 }
 
 export async function renderMovimientosView(container, { openSettings, openMoto, overlayRoot, setCloseOverlay }) {
-  const [plannedItems, transactions, categories, accounts] = await Promise.all([
+  const [plannedItems, transactions, settledKeys, categories, accounts] = await Promise.all([
     getPlannedItems(),
     getTransactionsByMonth(viewState.year, viewState.month),
+    getSettledPlannedKeysForMonth(viewState.year, viewState.month),
     getCategories(),
     getAccounts(),
   ]);
 
-  const monthData = buildMonthData(viewState.year, viewState.month, plannedItems, transactions, categories, accounts);
+  const monthData = buildMonthData(
+    viewState.year,
+    viewState.month,
+    plannedItems,
+    transactions,
+    settledKeys,
+    categories,
+    accounts
+  );
+
   const allItemsById = new Map([
-    ...monthData.datedItems.map((it) => [it.id, it]),
+    ...monthData.allCalendarItems.map((it) => [it.id, it]),
     ...monthData.undatedPlanned.map((it) => [it.id, it]),
   ]);
 
@@ -821,7 +1051,7 @@ export async function renderMovimientosView(container, { openSettings, openMoto,
 
   const openDaySheet = (day) => {
     const dayIso = formatISODate(viewState.year, viewState.month, day);
-    const dayItems = monthData.datedItems.filter((it) => it.day === day);
+    const dayItems = monthData.allCalendarItems.filter((it) => it.day === day);
 
     overlayRoot.classList.add('is-open');
     overlayRoot.setAttribute('aria-hidden', 'false');
@@ -867,6 +1097,7 @@ export async function renderMovimientosView(container, { openSettings, openMoto,
           mode: 'add',
           type: txType,
           initialDate: dayIso,
+          availablePending: monthData.allPendingSettleable,
           categories,
           accounts,
           onSaved: reload,
@@ -923,16 +1154,27 @@ export async function renderMovimientosView(container, { openSettings, openMoto,
         if (cdt) openCdtYieldModal(overlayRoot, { cdtAccount: cdt, onSaved: reload, setCloseOverlay });
       });
     });
+
+    overlayRoot.querySelectorAll('[data-open-moto-shortcut]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        close();
+        openMoto?.();
+      });
+    });
   };
 
   const bodyHtml =
     viewState.subTab === 'calendario'
       ? renderCalendarioSubTab(monthData)
-      : viewState.subTab === 'presupuesto'
-        ? renderPresupuestoSubTab(plannedItems, transactions, categories)
-        : renderMovimientosSubTab(monthData);
+      : viewState.subTab === 'proximos'
+        ? renderProximosSubTab(monthData)
+        : viewState.subTab === 'presupuesto'
+          ? renderPresupuestoSubTab(plannedItems, transactions, categories)
+          : renderMovimientosSubTab(monthData);
 
-  container.innerHTML = `<section class="screen">${renderTopHeader()}${bodyHtml}</section>`;
+  const upcomingCount = monthData.upcomingItems.length + monthData.undatedPlanned.length;
+  container.innerHTML = `<section class="screen">${renderTopHeader(upcomingCount)}${bodyHtml}</section>`;
 
   container.querySelector('[data-action="open-settings"]')?.addEventListener('click', openSettings);
   container.querySelector('[data-action="month-prev"]')?.addEventListener('click', () => {
@@ -968,6 +1210,7 @@ export async function renderMovimientosView(container, { openSettings, openMoto,
       mode: 'add',
       type: 'expense',
       initialDate: defaultDateForMonth(),
+      availablePending: monthData.allPendingSettleable,
       categories,
       accounts,
       onSaved: reload,
@@ -980,6 +1223,7 @@ export async function renderMovimientosView(container, { openSettings, openMoto,
       mode: 'add',
       type: 'income',
       initialDate: defaultDateForMonth(),
+      availablePending: monthData.allPendingSettleable,
       categories,
       accounts,
       onSaved: reload,

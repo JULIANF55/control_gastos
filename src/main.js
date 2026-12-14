@@ -143,7 +143,7 @@ async function renderActiveView() {
       await renderJulifor3DView(viewContainer, ctx);
       break;
     case 'calculadora':
-      renderCalculadoraView(viewContainer, ctx);
+      await renderCalculadoraView(viewContainer, ctx);
       break;
     case 'movimientos':
     default:

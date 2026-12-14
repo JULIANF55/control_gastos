@@ -30,6 +30,7 @@ function createEmptyWebStore() {
     moto_logs: [],
     moto_reminders: [],
     moto_docs: [],
+    filaments: [],
   };
 }
 
@@ -236,6 +237,7 @@ async function runNativeMigrations() {
 
   await seedDefaultCategoriesNative();
   await ensureTwoCdtAccountsIfOnboarded();
+  await ensureDefaultWhiteFilament();
 }
 
 export async function initDatabase() {
@@ -247,6 +249,7 @@ export async function initDatabase() {
     loadWebStore();
     initialized = true;
     await ensureTwoCdtAccountsIfOnboarded();
+    await ensureDefaultWhiteFilament();
     return;
   }
 
@@ -428,6 +431,31 @@ export async function getTransactionsByMonth(year, monthIndex) {
     [`${prefix}%`]
   );
   return res.values || [];
+}
+
+/**
+ * Devuelve las claves (planned_item_id::planned_period) ya liquidadas para un mes,
+ * SIN importar en qué fecha o mes real se haya pagado/recibido (evita duplicados al pagar antes).
+ */
+export async function getSettledPlannedKeysForMonth(year, monthIndex) {
+  await initDatabase();
+  const monthKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  if (!isNative) {
+    const rows = webStore.transactions.filter(
+      (t) =>
+        t.planned_item_id &&
+        t.planned_period &&
+        (t.planned_period === monthKey || String(t.planned_period).startsWith(`${monthKey}-`))
+    );
+    return new Set(rows.map((r) => `${r.planned_item_id}::${r.planned_period}`));
+  }
+  const res = await db.query(
+    `SELECT planned_item_id, planned_period FROM transactions
+     WHERE planned_item_id IS NOT NULL
+       AND (planned_period = ? OR planned_period LIKE ?)`,
+    [monthKey, `${monthKey}-%`]
+  );
+  return new Set((res.values || []).map((r) => `${r.planned_item_id}::${r.planned_period}`));
 }
 
 export async function getBusinessTransactionsByMonth(year, monthIndex) {
@@ -674,6 +702,7 @@ export async function addTransaction({
   to_account_id = null,
   planned_item_id = null,
   planned_period = null,
+  scheduled_date = null,
   date,
   note = '',
   is_business = 0,
@@ -709,6 +738,7 @@ export async function addTransaction({
     to_account_id,
     planned_item_id,
     planned_period,
+    scheduled_date: scheduled_date || null,
     date: date || getTodayISO(),
     note: String(note || '').trim(),
     is_business: is_business ? 1 : 0,
@@ -725,8 +755,8 @@ export async function addTransaction({
   await db.run(
     `INSERT INTO transactions (
       id, type, amount, category_id, account_id, to_account_id,
-      planned_item_id, planned_period, date, note, is_business, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      planned_item_id, planned_period, scheduled_date, date, note, is_business, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       tx.id,
       tx.type,
@@ -736,6 +766,7 @@ export async function addTransaction({
       tx.to_account_id,
       tx.planned_item_id,
       tx.planned_period,
+      tx.scheduled_date,
       tx.date,
       tx.note,
       tx.is_business,
@@ -1049,6 +1080,129 @@ export async function deleteProduct3D(id) {
     return;
   }
   await db.run(`DELETE FROM products_3d WHERE id = ?`, [id]);
+}
+
+/* ==========================================================================
+   Filamentos de impresión 3D (con rollo blanco de ejemplo inicial)
+   ========================================================================== */
+async function ensureDefaultWhiteFilament() {
+  const alreadySeeded = await getSettingRaw('filaments_seeded_v1', '0');
+  if (alreadySeeded === '1') return;
+
+  const sample = {
+    id: 'fil_blanco_ejemplo',
+    name: 'PLA+ Blanco',
+    material: 'PLA+',
+    color_hex: '#F8FAFC',
+    color_name: 'Blanco',
+    brand: 'Ejemplo',
+    price_per_kg: 80000,
+    remaining_grams: 1000,
+    created_at: new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    if (!webStore.filaments || webStore.filaments.length === 0) {
+      webStore.filaments = [sample];
+    }
+    webStore.settings.filaments_seeded_v1 = '1';
+    saveWebStore();
+    return;
+  }
+
+  const res = await db.query(`SELECT COUNT(*) AS cnt FROM filaments`);
+  const cnt = Number(res.values?.[0]?.cnt || 0);
+  if (cnt === 0) {
+    await db.run(
+      `INSERT OR IGNORE INTO filaments (
+        id, name, material, color_hex, color_name, brand, price_per_kg, remaining_grams, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        sample.id,
+        sample.name,
+        sample.material,
+        sample.color_hex,
+        sample.color_name,
+        sample.brand,
+        sample.price_per_kg,
+        sample.remaining_grams,
+        sample.created_at,
+      ]
+    );
+  }
+  await db.run(
+    `INSERT INTO settings (key, value) VALUES ('filaments_seeded_v1', '1')
+     ON CONFLICT(key) DO UPDATE SET value = '1'`
+  );
+}
+
+export async function getFilaments() {
+  await initDatabase();
+  if (!isNative) {
+    return [...(webStore.filaments || [])].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  }
+  const res = await db.query(`SELECT * FROM filaments ORDER BY created_at ASC`);
+  return res.values || [];
+}
+
+export async function saveFilament(fil) {
+  await initDatabase();
+  const record = {
+    id: fil.id || `fil_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: String(fil.name || fil.color_name || 'Filamento').trim(),
+    material: String(fil.material || 'PLA+').trim(),
+    color_hex: String(fil.color_hex || '#F8FAFC').trim(),
+    color_name: String(fil.color_name || '').trim(),
+    brand: String(fil.brand || '').trim(),
+    price_per_kg: Math.max(0, Math.round(Number(fil.price_per_kg) || 80000)),
+    remaining_grams: Math.max(0, Math.round(Number(fil.remaining_grams) || 1000)),
+    created_at: fil.created_at || new Date().toISOString(),
+  };
+
+  if (!isNative) {
+    if (!webStore.filaments) webStore.filaments = [];
+    const idx = webStore.filaments.findIndex((f) => f.id === record.id);
+    if (idx >= 0) webStore.filaments[idx] = record;
+    else webStore.filaments.push(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO filaments (
+      id, name, material, color_hex, color_name, brand, price_per_kg, remaining_grams, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      material = excluded.material,
+      color_hex = excluded.color_hex,
+      color_name = excluded.color_name,
+      brand = excluded.brand,
+      price_per_kg = excluded.price_per_kg,
+      remaining_grams = excluded.remaining_grams`,
+    [
+      record.id,
+      record.name,
+      record.material,
+      record.color_hex,
+      record.color_name,
+      record.brand,
+      record.price_per_kg,
+      record.remaining_grams,
+      record.created_at,
+    ]
+  );
+  return record;
+}
+
+export async function deleteFilament(id) {
+  await initDatabase();
+  if (!isNative) {
+    webStore.filaments = (webStore.filaments || []).filter((f) => f.id !== id);
+    saveWebStore();
+    return;
+  }
+  await db.run(`DELETE FROM filaments WHERE id = ?`, [id]);
 }
 
 /* ==========================================================================
@@ -1375,7 +1529,7 @@ export async function exportFullBackup() {
   if (!isNative) {
     return {
       app: 'JFinanzas',
-      schemaVersion: 4,
+      schemaVersion: 5,
       exportedAt: new Date().toISOString(),
       calc3dPrefs,
       tables: {
@@ -1386,6 +1540,7 @@ export async function exportFullBackup() {
         transactions: webStore.transactions || [],
         goals: webStore.goals || [],
         products_3d: webStore.products_3d || [],
+        filaments: webStore.filaments || [],
         print_quotes: webStore.print_quotes || [],
         reminders: webStore.reminders || [],
         moto_odometer: webStore.moto_odometer ? [webStore.moto_odometer] : [],
@@ -1403,7 +1558,7 @@ export async function exportFullBackup() {
 
   return {
     app: 'JFinanzas',
-    schemaVersion: 4,
+    schemaVersion: 5,
     exportedAt: new Date().toISOString(),
     calc3dPrefs,
     tables: {
@@ -1414,6 +1569,7 @@ export async function exportFullBackup() {
       transactions: await queryAll('transactions'),
       goals: await queryAll('goals'),
       products_3d: await queryAll('products_3d'),
+      filaments: await queryAll('filaments'),
       print_quotes: await queryAll('print_quotes'),
       reminders: await queryAll('reminders'),
       moto_odometer: await queryAll('moto_odometer'),
@@ -1443,6 +1599,7 @@ export async function importFullBackup(payload) {
     fresh.transactions = Array.isArray(t.transactions) ? t.transactions : [];
     fresh.goals = Array.isArray(t.goals) ? t.goals : [];
     fresh.products_3d = Array.isArray(t.products_3d) ? t.products_3d : [];
+    fresh.filaments = Array.isArray(t.filaments) ? t.filaments : [];
     fresh.print_quotes = Array.isArray(t.print_quotes) ? t.print_quotes : [];
     fresh.reminders = Array.isArray(t.reminders) ? t.reminders : [];
     fresh.moto_odometer = Array.isArray(t.moto_odometer) && t.moto_odometer[0] ? t.moto_odometer[0] : fresh.moto_odometer;
@@ -1453,7 +1610,7 @@ export async function importFullBackup(payload) {
     saveWebStore();
   } else {
     const clearOrder = [
-      'transactions', 'planned_items', 'goals', 'products_3d', 'print_quotes',
+      'transactions', 'planned_items', 'goals', 'products_3d', 'filaments', 'print_quotes',
       'reminders', 'moto_logs', 'moto_reminders', 'moto_docs', 'moto_odometer',
       'accounts', 'categories', 'settings',
     ];
@@ -1486,7 +1643,7 @@ export async function importFullBackup(payload) {
     );
     await insertRows(
       'transactions',
-      ['id', 'type', 'amount', 'category_id', 'account_id', 'to_account_id', 'planned_item_id', 'planned_period', 'date', 'note', 'is_business', 'created_at'],
+      ['id', 'type', 'amount', 'category_id', 'account_id', 'to_account_id', 'planned_item_id', 'planned_period', 'scheduled_date', 'date', 'note', 'is_business', 'created_at'],
       t.transactions
     );
     await insertRows(
@@ -1498,6 +1655,11 @@ export async function importFullBackup(payload) {
       'products_3d',
       ['id', 'name', 'mode', 'total_grams', 'price_per_kg', 'hours', 'minutes', 'cost', 'min_price', 'sale_price', 'profit', 'created_at'],
       t.products_3d
+    );
+    await insertRows(
+      'filaments',
+      ['id', 'name', 'material', 'color_hex', 'color_name', 'brand', 'price_per_kg', 'remaining_grams', 'created_at'],
+      t.filaments
     );
     await insertRows(
       'print_quotes',
@@ -1518,6 +1680,7 @@ export async function importFullBackup(payload) {
     );
     await insertRows('moto_docs', ['doc_type', 'due_date', 'notes', 'updated_at'], t.moto_docs);
     await ensureTwoCdtAccountsIfOnboarded();
+    await ensureDefaultWhiteFilament();
   }
 
   if (payload.calc3dPrefs) {
@@ -1547,6 +1710,7 @@ export async function wipeAllData() {
   await db.run(`DELETE FROM planned_items`);
   await db.run(`DELETE FROM goals`);
   await db.run(`DELETE FROM products_3d`);
+  await db.run(`DELETE FROM filaments`);
   await db.run(`DELETE FROM print_quotes`);
   await db.run(`DELETE FROM reminders`);
   await db.run(`DELETE FROM moto_logs`);

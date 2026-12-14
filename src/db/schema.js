@@ -204,4 +204,21 @@ export const MIGRATIONS = [
       );`,
     ],
   },
+  {
+    version: 5,
+    statements: [
+      `ALTER TABLE transactions ADD COLUMN scheduled_date TEXT;`,
+      `CREATE TABLE IF NOT EXISTS filaments (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        material TEXT NOT NULL DEFAULT 'PLA+',
+        color_hex TEXT NOT NULL,
+        color_name TEXT,
+        brand TEXT,
+        price_per_kg INTEGER NOT NULL DEFAULT 80000,
+        remaining_grams INTEGER NOT NULL DEFAULT 1000,
+        created_at TEXT NOT NULL
+      );`,
+    ],
+  },
 ];
