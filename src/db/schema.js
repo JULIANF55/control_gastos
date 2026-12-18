@@ -221,4 +221,34 @@ export const MIGRATIONS = [
       );`,
     ],
   },
+  {
+    version: 6,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS note_groups (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL DEFAULT '#1864EB',
+        created_at TEXT NOT NULL
+      );`,
+      `CREATE TABLE IF NOT EXISTS notes (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        content TEXT,
+        group_id TEXT,
+        reminder_at TEXT,
+        reminder_enabled INTEGER NOT NULL DEFAULT 0,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );`,
+      `UPDATE accounts SET active = 0
+       WHERE type = 'cdt'
+         AND id IN ('acc_cdt_negocio', 'acc_cdt_estudio', 'acc_cdt_bancolombia')
+         AND balance = 0
+         AND id NOT IN (SELECT account_id FROM transactions WHERE account_id IS NOT NULL)
+         AND id NOT IN (SELECT to_account_id FROM transactions WHERE to_account_id IS NOT NULL);`,
+      `UPDATE goals SET account_id = NULL
+       WHERE account_id IN (SELECT id FROM accounts WHERE active = 0);`,
+    ],
+  },
 ];

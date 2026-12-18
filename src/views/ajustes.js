@@ -20,13 +20,14 @@ import {
   restoreBackupPayload,
   summarizeBackup,
 } from '../utils/backup.js';
+import { DEFAULT_CALC_STATE, loadCalcState, saveCalcState } from '../utils/calc3d.js';
 import { showToast } from '../components/toast.js';
 
-export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChanged, onOpenMoto, resyncNotifications }) {
+export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChanged, resyncNotifications, initialSubScreen = 'main' }) {
   let currentTheme = getSavedTheme();
   let currentAccent = getSavedAccent();
   let wipeStep = 0; // 0 = cerrado, 1 = primera confirmación, 2 = segunda confirmación
-  let subScreen = 'main'; // 'main' | 'planned' | 'notifications' | 'backup'
+  let subScreen = initialSubScreen; // 'main' | 'planned' | 'calc3d' | 'notifications' | 'backup'
   let editingPlan = null;
   let pendingImportPayload = null;
 
@@ -59,7 +60,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
             <h3 style="margin:0;font-size:1.05rem;">¿Borrar todos los datos?</h3>
           </div>
           <p style="font-size:0.86rem;color:var(--text-secondary);margin:0 0 16px;">
-            Esto eliminará salario, gastos planeados, cuentas, CDT, metas, movimientos de Julifor3D, Mi moto y volverá a la configuración inicial.
+            Esto eliminará salario, gastos planeados, cuentas, CDT, metas, movimientos de JuliFor3D, filamentos y notas, y volverá a la configuración inicial.
           </p>
           <div class="quick-actions" style="margin-bottom:0;">
             <button class="btn btn--soft" data-wipe-cancel>Cancelar</button>
@@ -135,18 +136,18 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
                 <span class="settings-row__icon">${icon('wallet', { size: 18 })}</span>
                 <span>
                   <div class="settings-row__title">Editar salario y gastos planeados</div>
-                  <div class="settings-row__desc">Agrega, edita o borra pagos mensuales y semanales</div>
+                  <div class="settings-row__desc">Pagos mensuales, semanales o sin fecha fija (ej: gasolina)</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
             </button>
 
-            <button class="settings-row" data-open-moto>
+            <button class="settings-row" data-open-calc3d>
               <span class="settings-row__left">
-                <span class="settings-row__icon" style="color:#2B60C9;">${icon('bike', { size: 18 })}</span>
+                <span class="settings-row__icon">${icon('calculator', { size: 18 })}</span>
                 <span>
-                  <div class="settings-row__title">Mi moto</div>
-                  <div class="settings-row__desc">Kilometraje, bitácora, avisos, SOAT y tecnomecánica</div>
+                  <div class="settings-row__title">Parámetros editables · JuliFor3D</div>
+                  <div class="settings-row__desc">Precio del kilo, consumo W, kWh, desgaste, empaque, fallos y ganancia</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
@@ -157,7 +158,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
                 <span class="settings-row__icon">${icon('bell', { size: 18 })}</span>
                 <span>
                   <div class="settings-row__title">Notificaciones y batería Xiaomi</div>
-                  <div class="settings-row__desc">Permisos, avisos día antes/mismo día y guía HyperOS</div>
+                  <div class="settings-row__desc">Permisos, avisos de pagos, CDT, Notas y guía HyperOS</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
@@ -168,7 +169,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
                 <span class="settings-row__icon">${icon('download', { size: 18 })}</span>
                 <span>
                   <div class="settings-row__title">Copia de seguridad (Exportar / Importar)</div>
-                  <div class="settings-row__desc">Respaldo completo offline (incluye Mi moto y CDT)</div>
+                  <div class="settings-row__desc">Respaldo completo offline (cuentas, metas, filamentos y notas)</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
@@ -186,7 +187,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v1.1.0 · Próximos pagos, doble fecha y Filamentos 3D<br />
+            JFinanzas v1.2.0 · Cuentas, JuliFor3D y Notas con recordatorios<br />
             Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36
           </div>
         </div>
@@ -199,9 +200,9 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
       subScreen = 'planned';
       render();
     });
-    overlayRoot.querySelector('[data-open-moto]')?.addEventListener('click', () => {
-      close();
-      onOpenMoto?.();
+    overlayRoot.querySelector('[data-open-calc3d]')?.addEventListener('click', () => {
+      subScreen = 'calc3d';
+      render();
     });
     overlayRoot.querySelector('[data-open-notifs]')?.addEventListener('click', () => {
       subScreen = 'notifications';
@@ -262,6 +263,115 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
     }
   };
 
+  const renderCalc3dParamsScreen = () => {
+    const st = loadCalcState();
+
+    overlayRoot.innerHTML = `
+      <div class="sheet-backdrop sheet-backdrop--full">
+        <div class="sheet sheet--full">
+          <div class="sheet-header">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <button class="icon-btn" data-back-main aria-label="Volver">${icon('chevron-left', { size: 20 })}</button>
+              <h2 class="sheet-title">Parámetros · JuliFor3D</h2>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-header" style="margin-top:0;">
+              <h3 class="section-title">Parámetros editables</h3>
+              <span class="section-meta">Se aplican al instante</span>
+            </div>
+
+            <div class="field">
+              <label for="cfg-price-kg">Precio del kilo (COP$)</label>
+              <input id="cfg-price-kg" class="input" type="text" inputmode="numeric" value="${st.pricePerKg ? formatNumberDots(st.pricePerKg) : ''}" />
+            </div>
+
+            <div class="field-grid">
+              <div class="field">
+                <label for="cfg-watts">Consumo (W)</label>
+                <input id="cfg-watts" class="input" type="number" inputmode="numeric" min="0" value="${st.watts}" />
+              </div>
+              <div class="field">
+                <label for="cfg-kwh">Precio kWh (COP$)</label>
+                <input id="cfg-kwh" class="input" type="number" inputmode="numeric" min="0" value="${st.kwhPrice}" />
+              </div>
+              <div class="field">
+                <label for="cfg-wear">Desgaste / hora (COP$)</label>
+                <input id="cfg-wear" class="input" type="number" inputmode="numeric" min="0" value="${st.wearPerHour}" />
+              </div>
+              <div class="field">
+                <label for="cfg-pack">Empaque (COP$)</label>
+                <input id="cfg-pack" class="input" type="number" inputmode="numeric" min="0" value="${st.packaging}" />
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label for="cfg-fail">% de fallos</label>
+                <input id="cfg-fail" class="input" type="number" inputmode="decimal" min="0" value="${st.failurePct}" />
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label for="cfg-profit">% de ganancia base</label>
+                <input id="cfg-profit" class="input" type="number" inputmode="decimal" min="0" value="${st.profitPct}" />
+              </div>
+            </div>
+
+            <div class="quick-actions" style="margin-bottom:0;margin-top:16px;">
+              <button type="button" class="btn btn--soft" id="cfg-calc-reset">Restaurar base</button>
+              <button type="button" class="btn btn--primary" id="cfg-calc-save">${icon('check', { size: 17 })} Guardar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    overlayRoot.querySelector('[data-back-main]')?.addEventListener('click', () => {
+      subScreen = 'main';
+      render();
+    });
+
+    const priceInp = overlayRoot.querySelector('#cfg-price-kg');
+    priceInp?.addEventListener('input', () => {
+      const v = parseMoneyInput(priceInp.value);
+      priceInp.value = v > 0 ? formatNumberDots(v) : '';
+    });
+
+    overlayRoot.querySelector('#cfg-calc-reset')?.addEventListener('click', () => {
+      const cur = loadCalcState();
+      const next = {
+        ...cur,
+        pricePerKg: DEFAULT_CALC_STATE.pricePerKg,
+        watts: DEFAULT_CALC_STATE.watts,
+        kwhPrice: DEFAULT_CALC_STATE.kwhPrice,
+        wearPerHour: DEFAULT_CALC_STATE.wearPerHour,
+        packaging: DEFAULT_CALC_STATE.packaging,
+        failurePct: DEFAULT_CALC_STATE.failurePct,
+        profitPct: DEFAULT_CALC_STATE.profitPct,
+      };
+      saveCalcState(next);
+      showToast('Parámetros restaurados');
+      onChanged?.();
+      render();
+    });
+
+    overlayRoot.querySelector('#cfg-calc-save')?.addEventListener('click', () => {
+      const cur = loadCalcState();
+      const next = {
+        ...cur,
+        pricePerKg: Math.max(0, parseMoneyInput(priceInp?.value)),
+        watts: Math.max(0, Number(overlayRoot.querySelector('#cfg-watts')?.value) || 0),
+        kwhPrice: Math.max(0, Number(overlayRoot.querySelector('#cfg-kwh')?.value) || 0),
+        wearPerHour: Math.max(0, Number(overlayRoot.querySelector('#cfg-wear')?.value) || 0),
+        packaging: Math.max(0, Number(overlayRoot.querySelector('#cfg-pack')?.value) || 0),
+        failurePct: Math.max(0, Number(overlayRoot.querySelector('#cfg-fail')?.value) || 0),
+        profitPct: Math.max(0, Number(overlayRoot.querySelector('#cfg-profit')?.value) || 0),
+      };
+      saveCalcState(next);
+      showToast('Parámetros guardados');
+      onChanged?.();
+      subScreen = 'main';
+      render();
+    });
+  };
+
   const renderNotificationsScreen = async () => {
     const status = await getNotificationPermissionStatus();
     const isGranted = status === 'granted';
@@ -284,7 +394,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               </span>
             </div>
             <p style="font-size:0.81rem;color:var(--text-secondary);margin:0 0 12px;">
-              JFinanzas programa avisos locales 100% sin internet: <strong>día antes y mismo día</strong> para pagos, salario y vencimientos de CDT (ajustando días 29–31 al último día en meses cortos), además de los avisos de <strong>Mi moto</strong> (SOAT/tecnomecánica 30d y 7d antes y &lt;10% de km).
+              JFinanzas programa avisos locales 100% sin internet: <strong>día antes y mismo día</strong> para pagos, salario y vencimientos de CDT (ajustando días 29–31 al último día en meses cortos), además de tus <strong>recordatorios de Notas</strong>.
             </p>
             <div class="quick-actions" style="margin-bottom:8px;">
               <button class="btn btn--primary" id="notif-req-btn">${icon('bell', { size: 16 })} Activar / Reprogramar</button>
@@ -348,7 +458,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
                 <div class="kpi-box" style="font-size:0.79rem;margin-bottom:14px;">
                   Cuentas: <strong>${s.accounts}</strong> · Planeados: <strong>${s.planned}</strong><br />
                   Movimientos: <strong>${s.transactions}</strong> · Metas: <strong>${s.goals}</strong><br />
-                  Productos 3D: <strong>${s.products3d}</strong> · Registros Mi moto: <strong>${s.motoLogs}</strong>
+                  Filamentos: <strong>${s.filaments}</strong> · Notas: <strong>${s.notes}</strong>
                 </div>
                 <div class="quick-actions" style="margin-bottom:0;">
                   <button class="btn btn--soft" data-imp-cancel>Cancelar</button>
@@ -376,7 +486,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               <span class="section-meta">JSON offline</span>
             </div>
             <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 12px;">
-              Guarda una copia completa de tus cuentas, CDT, salario, gastos planeados, movimientos, metas, Julifor3D, productos 3D y todo el módulo <strong>Mi moto</strong>.
+              Guarda una copia completa de tus cuentas, CDT, salario, gastos planeados, movimientos, metas, JuliFor3D, filamentos y Notas.
             </p>
             <button class="btn btn--primary btn--block" id="bk-export-btn">
               ${icon('download', { size: 18 })} Exportar copia de seguridad
@@ -494,7 +604,15 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
     let editorModalHtml = '';
     if (editingPlan) {
       const p = editingPlan;
-      const isWeekly = p.frequency === 'weekly';
+      const modeFreq =
+        p._uiFreq ||
+        (p.frequency === 'weekly'
+          ? 'weekly'
+          : p.pay_day
+            ? 'monthly_dated'
+            : 'monthly_undated');
+      const isWeekly = modeFreq === 'weekly';
+      const isUndated = modeFreq === 'monthly_undated';
       const displayVal = isWeekly ? p.weekly_base || Math.round((p.amount || 0) / 4.33) : p.amount || 0;
       const personalCats = categories.filter((c) => !c.id.startsWith('j3d_') && c.id !== 'cdt_yield' && c.type === p.type);
       const catOpts = personalCats
@@ -511,7 +629,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
 
             <div class="field">
               <label>Nombre</label>
-              <input id="pl-name" class="input" type="text" value="${(p.name || '').replace(/"/g, '&quot;')}" />
+              <input id="pl-name" class="input" type="text" placeholder="Ej: Gasolina, Alquiler, Netflix..." value="${(p.name || '').replace(/"/g, '&quot;')}" />
             </div>
 
             <div class="field">
@@ -522,8 +640,9 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
             <div class="field">
               <label>Frecuencia</label>
               <select id="pl-freq" class="input">
-                <option value="monthly" ${!isWeekly ? 'selected' : ''}>Mensual</option>
-                <option value="weekly" ${isWeekly ? 'selected' : ''}>Semanal (aparece cada semana · × 4,33 en presupuesto)</option>
+                <option value="monthly_dated" ${modeFreq === 'monthly_dated' ? 'selected' : ''}>Mensual con día fijo</option>
+                <option value="monthly_undated" ${modeFreq === 'monthly_undated' ? 'selected' : ''}>Sin fecha fija (presupuesto mensual, ej: gasolina)</option>
+                <option value="weekly" ${modeFreq === 'weekly' ? 'selected' : ''}>Semanal (aparece cada semana · × 4,33)</option>
               </select>
             </div>
 
@@ -544,10 +663,16 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
                 </select>
               </div>
             `
-                : `
+                : !isUndated
+                  ? `
               <div class="field">
-                <label>Día del mes (1–31, déjalo vacío si no tiene fecha fija)</label>
+                <label>Día del mes (1–31)</label>
                 <input id="pl-day" class="input" type="number" inputmode="numeric" min="1" max="31" value="${p.pay_day || ''}" />
+              </div>
+            `
+                  : `
+              <div class="card card--subtle" style="font-size:0.79rem;color:var(--text-secondary);margin-bottom:10px;">
+                Sin fecha fija: se muestra en <strong>Presupuesto → Planeado vs Gastado</strong> durante todo el mes sin recordatorios de día específico.
               </div>
             `
             }
@@ -577,7 +702,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
           </div>
 
           <p style="font-size:0.8rem;color:var(--text-secondary);margin:0 0 12px;">
-            Toca cualquier elemento para modificar su valor, frecuencia o día de pago. Los cambios solo afectan lo planeado y no borran movimientos ya registrados.
+            Toca cualquier elemento para modificar su valor, frecuencia o dejarlo sin fecha fija (ideal para gasolina del mes).
           </p>
 
           <div class="tx-list">${listHtml}</div>
@@ -593,7 +718,17 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
     });
 
     overlayRoot.querySelector('[data-plan-add]')?.addEventListener('click', () => {
-      editingPlan = { id: null, name: '', type: 'expense', category_id: 'other_expense', amount: 0, frequency: 'monthly', pay_day: 15, weekday: 1 };
+      editingPlan = {
+        id: null,
+        name: '',
+        type: 'expense',
+        category_id: 'transport',
+        amount: 0,
+        frequency: 'monthly',
+        _uiFreq: 'monthly_undated',
+        pay_day: null,
+        weekday: 1,
+      };
       render();
     });
 
@@ -601,7 +736,10 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
       btn.addEventListener('click', () => {
         const found = items.find((x) => x.id === btn.dataset.planEdit);
         if (found) {
-          editingPlan = { ...found };
+          editingPlan = {
+            ...found,
+            _uiFreq: found.frequency === 'weekly' ? 'weekly' : found.pay_day ? 'monthly_dated' : 'monthly_undated',
+          };
           render();
         }
       });
@@ -625,10 +763,12 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
       overlayRoot.querySelector('#pl-freq')?.addEventListener('change', (e) => {
         editingPlan.name = overlayRoot.querySelector('#pl-name')?.value || editingPlan.name;
         editingPlan.category_id = overlayRoot.querySelector('#pl-cat')?.value || editingPlan.category_id;
-        editingPlan.frequency = e.target.value;
+        editingPlan._uiFreq = e.target.value;
+        editingPlan.frequency = e.target.value === 'weekly' ? 'weekly' : 'monthly';
         const v = parseMoneyInput(amtInp?.value);
         if (editingPlan.frequency === 'weekly') editingPlan.weekly_base = v;
         else editingPlan.amount = v;
+        if (e.target.value === 'monthly_undated') editingPlan.pay_day = null;
         render();
       });
 
@@ -645,12 +785,14 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
       overlayRoot.querySelector('#pl-save')?.addEventListener('click', async () => {
         const name = (overlayRoot.querySelector('#pl-name')?.value || '').trim();
         const catId = overlayRoot.querySelector('#pl-cat')?.value || editingPlan.category_id;
-        const freq = overlayRoot.querySelector('#pl-freq')?.value || 'monthly';
+        const uiFreq = overlayRoot.querySelector('#pl-freq')?.value || 'monthly_dated';
+        const freq = uiFreq === 'weekly' ? 'weekly' : 'monthly';
         const val = parseMoneyInput(overlayRoot.querySelector('#pl-amt')?.value);
         if (!name || val <= 0) {
           showToast('Ingresa un nombre y un valor mayor a COP$0');
           return;
         }
+        const dayInputVal = overlayRoot.querySelector('#pl-day')?.value;
         const payload = {
           ...editingPlan,
           name,
@@ -660,12 +802,11 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
           weekly_base: freq === 'weekly' ? val : null,
           weekday: freq === 'weekly' ? Number(overlayRoot.querySelector('#pl-weekday')?.value || 1) : null,
           pay_day:
-            freq === 'monthly'
-              ? overlayRoot.querySelector('#pl-day')?.value
-                ? Math.min(31, Math.max(1, Number(overlayRoot.querySelector('#pl-day').value)))
-                : null
+            uiFreq === 'monthly_dated' && dayInputVal
+              ? Math.min(31, Math.max(1, Number(dayInputVal)))
               : null,
         };
+        delete payload._uiFreq;
         await upsertPlannedItem(payload);
         editingPlan = null;
         await resyncNotifications?.();
@@ -680,6 +821,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
     overlayRoot.classList.add('is-open');
     overlayRoot.setAttribute('aria-hidden', 'false');
     if (subScreen === 'planned') renderPlannedScreen();
+    else if (subScreen === 'calc3d') renderCalc3dParamsScreen();
     else if (subScreen === 'notifications') renderNotificationsScreen();
     else if (subScreen === 'backup') renderBackupScreen();
     else renderMain();

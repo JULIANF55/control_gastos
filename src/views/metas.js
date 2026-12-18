@@ -4,7 +4,6 @@ import {
   formatNumberDots,
   parseMoneyInput,
   formatFullDateISO,
-  diffDaysISO,
   monthsRemainingUntilISO,
   addMonthsToDate,
   getTodayISO,
@@ -21,15 +20,27 @@ import { openCdtContributeModal, openCdtYieldModal } from './patrimonio.js';
 import { showToast } from '../components/toast.js';
 
 const GOAL_IMAGE_MAP = {
+  estudio: './assets/goals/estudio.jpg',
+  empresa: './assets/goals/empresa.jpg',
+  emergencias: './assets/goals/emergencias.jpg',
+  apartamento: './assets/goals/apartamento.jpg',
   ahorro: './assets/goals/ahorro.jpg',
   moto: './assets/goals/moto.jpg',
   tech3d: './assets/goals/tech3d.jpg',
   viaje: './assets/goals/viaje.jpg',
 };
 
+const GOAL_TYPE_DEFAULT_IMG = {
+  estudio: 'estudio',
+  empresa: 'empresa',
+  negocio: 'empresa',
+  emergencias: 'emergencias',
+  apartamento: 'apartamento',
+  general: 'ahorro',
+};
+
 function computeGoalMetrics(goal, accMap) {
   const linkedAcc = goal.account_id ? accMap.get(goal.account_id) : null;
-  // Si está vinculada a un CDT, el ahorrado es SIEMPRE el saldo real de esa cuenta CDT
   const saved = linkedAcc ? Math.max(0, Number(linkedAcc.balance) || 0) : Math.max(0, Number(goal.saved_amount) || 0);
   const target = Math.max(0, Number(goal.target_amount) || 0);
   const remaining = Math.max(0, target - saved);
@@ -39,7 +50,6 @@ function computeGoalMetrics(goal, accMap) {
   const cycleMonths = Number(goal.recurring_months) || 6;
   const monthsLeft = monthsRemainingUntilISO(goal.target_date);
 
-  // Negocio: (objetivo - ahorrado) / meses restantes; Estudio: valor / 6
   const monthlySuggested = isStudy
     ? Math.ceil(target / cycleMonths)
     : Math.ceil(remaining / Math.max(1, monthsLeft));
@@ -69,8 +79,9 @@ function openGoalEditorModal(overlayRoot, { goal = null, accounts, onSaved, setC
 
   const cdtAccounts = accounts.filter((a) => a.type === 'cdt');
   const isEdit = Boolean(goal?.id);
-  const gType = goal?.goal_type || 'negocio';
+  const gType = goal?.goal_type === 'negocio' ? 'empresa' : goal?.goal_type || 'empresa';
   const defaultDate = goal?.target_date || addMonthsToDate(gType === 'estudio' ? 6 : 12).iso;
+  const defaultImg = goal?.image_key || GOAL_TYPE_DEFAULT_IMG[gType] || 'empresa';
 
   overlayRoot.innerHTML = `
     <div class="sheet-backdrop" data-ge-close>
@@ -83,27 +94,36 @@ function openGoalEditorModal(overlayRoot, { goal = null, accounts, onSaved, setC
         <div class="field">
           <label>Tipo de meta</label>
           <select id="ge-type" class="input">
-            <option value="negocio" ${gType === 'negocio' ? 'selected' : ''}>Negocio (valor objetivo y fecha · no se repite)</option>
-            <option value="estudio" ${gType === 'estudio' ? 'selected' : ''}>Estudio (valor semestre · se repite cada 6 meses)</option>
+            <option value="empresa" ${gType === 'empresa' ? 'selected' : ''}>Empresa / Negocio</option>
+            <option value="estudio" ${gType === 'estudio' ? 'selected' : ''}>Estudio (se repite cada 6 meses)</option>
+            <option value="apartamento" ${gType === 'apartamento' ? 'selected' : ''}>Apartamento</option>
+            <option value="emergencias" ${gType === 'emergencias' ? 'selected' : ''}>Emergencias</option>
             <option value="general" ${gType === 'general' ? 'selected' : ''}>Otra meta</option>
           </select>
         </div>
 
         <div class="field">
           <label>Nombre</label>
-          <input id="ge-name" class="input" type="text" placeholder="Ej: Meta Negocio, Semestre Estudio..." value="${(goal?.name || '').replace(/"/g, '&quot;')}" />
+          <input id="ge-name" class="input" type="text" placeholder="Ej: Mi empresa, Semestre, Apartamento, Emergencias..." value="${(goal?.name || '').replace(/"/g, '&quot;')}" />
         </div>
 
         <div class="field">
-          <label>Cuenta CDT vinculada (ahorrado = saldo real del CDT)</label>
+          <label>Cuenta CDT vinculada</label>
           <select id="ge-acc" class="input">
+            <option value="" ${!goal?.account_id ? 'selected' : ''}>${
+              cdtAccounts.length > 0 ? 'Sin vincular a CDT' : 'Sin CDT creado aún (créalo en Cuentas)'
+            }</option>
             ${cdtAccounts.map((a) => `<option value="${a.id}" ${goal?.account_id === a.id ? 'selected' : ''}>${a.name} (${formatCOP(a.balance)})</option>`).join('')}
-            <option value="" ${goal && !goal.account_id ? 'selected' : ''}>Sin vincular a CDT</option>
           </select>
         </div>
 
+        <div class="field" id="ge-saved-wrap" style="display:${goal?.account_id ? 'none' : 'block'};">
+          <label>Ahorrado actual (COP$)</label>
+          <input id="ge-saved" class="input" type="text" inputmode="numeric" placeholder="0" value="${goal?.saved_amount ? formatNumberDots(goal.saved_amount) : ''}" />
+        </div>
+
         <div class="field">
-          <label>Valor objetivo / semestre (COP$)</label>
+          <label>Valor objetivo (COP$)</label>
           <input id="ge-target" class="input" type="text" inputmode="numeric" placeholder="0" value="${goal?.target_amount ? formatNumberDots(goal.target_amount) : ''}" />
         </div>
 
@@ -113,12 +133,16 @@ function openGoalEditorModal(overlayRoot, { goal = null, accounts, onSaved, setC
         </div>
 
         <div class="field">
-          <label>Imagen de fondo local</label>
+          <label>Imagen de fondo</label>
           <select id="ge-img" class="input">
-            <option value="tech3d" ${(goal?.image_key || 'tech3d') === 'tech3d' ? 'selected' : ''}>Impresora 3D / Negocio</option>
-            <option value="ahorro" ${goal?.image_key === 'ahorro' ? 'selected' : ''}>Montañas / Ahorro</option>
-            <option value="moto" ${goal?.image_key === 'moto' ? 'selected' : ''}>Moto</option>
-            <option value="viaje" ${goal?.image_key === 'viaje' ? 'selected' : ''}>Viaje</option>
+            <option value="estudio" ${defaultImg === 'estudio' ? 'selected' : ''}>Estudio</option>
+            <option value="empresa" ${defaultImg === 'empresa' ? 'selected' : ''}>Empresa</option>
+            <option value="emergencias" ${defaultImg === 'emergencias' ? 'selected' : ''}>Emergencias</option>
+            <option value="apartamento" ${defaultImg === 'apartamento' ? 'selected' : ''}>Apartamento</option>
+            <option value="tech3d" ${defaultImg === 'tech3d' ? 'selected' : ''}>Impresora 3D</option>
+            <option value="ahorro" ${defaultImg === 'ahorro' ? 'selected' : ''}>Ahorro / Montañas</option>
+            <option value="moto" ${defaultImg === 'moto' ? 'selected' : ''}>Moto</option>
+            <option value="viaje" ${defaultImg === 'viaje' ? 'selected' : ''}>Viaje</option>
           </select>
         </div>
 
@@ -138,17 +162,26 @@ function openGoalEditorModal(overlayRoot, { goal = null, accounts, onSaved, setC
   overlayRoot.querySelector('[data-ge-stop]')?.addEventListener('click', (e) => e.stopPropagation());
 
   const targetInp = overlayRoot.querySelector('#ge-target');
-  targetInp?.addEventListener('input', () => {
-    const v = parseMoneyInput(targetInp.value);
-    targetInp.value = v > 0 ? formatNumberDots(v) : '';
-  });
-
+  const savedInp = overlayRoot.querySelector('#ge-saved');
+  const savedWrap = overlayRoot.querySelector('#ge-saved-wrap');
   const typeSel = overlayRoot.querySelector('#ge-type');
   const accSel = overlayRoot.querySelector('#ge-acc');
+  const imgSel = overlayRoot.querySelector('#ge-img');
+
+  [targetInp, savedInp].forEach((inp) => {
+    inp?.addEventListener('input', () => {
+      const v = parseMoneyInput(inp.value);
+      inp.value = v > 0 ? formatNumberDots(v) : '';
+    });
+  });
+
+  accSel?.addEventListener('change', () => {
+    if (savedWrap) savedWrap.style.display = accSel.value ? 'none' : 'block';
+  });
+
   typeSel?.addEventListener('change', () => {
-    if (!isEdit && accSel) {
-      if (typeSel.value === 'negocio' && cdtAccounts.some((a) => a.id === 'acc_cdt_negocio')) accSel.value = 'acc_cdt_negocio';
-      if (typeSel.value === 'estudio' && cdtAccounts.some((a) => a.id === 'acc_cdt_estudio')) accSel.value = 'acc_cdt_estudio';
+    if (!isEdit && imgSel && GOAL_TYPE_DEFAULT_IMG[typeSel.value]) {
+      imgSel.value = GOAL_TYPE_DEFAULT_IMG[typeSel.value];
     }
   });
 
@@ -163,10 +196,11 @@ function openGoalEditorModal(overlayRoot, { goal = null, accounts, onSaved, setC
   overlayRoot.querySelector('#ge-save')?.addEventListener('click', async () => {
     const name = (overlayRoot.querySelector('#ge-name')?.value || '').trim();
     const targetAmt = parseMoneyInput(targetInp?.value);
+    const savedAmt = parseMoneyInput(savedInp?.value);
     const nextType = typeSel?.value || 'general';
     const accId = accSel?.value || null;
     const targetDate = overlayRoot.querySelector('#ge-date')?.value || defaultDate;
-    const imageKey = overlayRoot.querySelector('#ge-img')?.value || 'ahorro';
+    const imageKey = imgSel?.value || GOAL_TYPE_DEFAULT_IMG[nextType] || 'ahorro';
 
     if (!name || targetAmt <= 0) {
       showToast('Ingresa un nombre y un valor objetivo mayor a COP$0');
@@ -177,6 +211,7 @@ function openGoalEditorModal(overlayRoot, { goal = null, accounts, onSaved, setC
       ...(goal || {}),
       name,
       target_amount: targetAmt,
+      saved_amount: accId ? 0 : savedAmt,
       target_date: targetDate,
       image_key: imageKey,
       account_id: accId,
@@ -211,17 +246,13 @@ function openStudyCycleModal(overlayRoot, { goal, savedInCdt, onSaved, setCloseO
           <button class="icon-btn" data-sc-close aria-label="Cerrar">${icon('x', { size: 18 })}</button>
         </div>
 
-        <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 12px;">
-          Cierra el <strong>Ciclo ${goal.cycle_number || 1}</strong> descontando el pago desde <strong>CDT Estudio</strong> (saldo actual: ${formatCOP(savedInCdt)}) y abre el siguiente ciclo de 6 meses.
-        </p>
-
         <div class="field">
           <label>Valor pagado este semestre (COP$)</label>
           <input id="sc-paid" class="input" type="text" inputmode="numeric" value="${formatNumberDots(goal.target_amount)}" />
         </div>
 
         <div class="field">
-          <label>Valor objetivo del siguiente semestre (editable)</label>
+          <label>Valor objetivo del siguiente semestre</label>
           <input id="sc-next" class="input" type="text" inputmode="numeric" value="${formatNumberDots(goal.target_amount)}" />
         </div>
 
@@ -261,7 +292,7 @@ function openStudyCycleModal(overlayRoot, { goal, savedInCdt, onSaved, setCloseO
 
     await completeStudySemesterCycle({
       goal,
-      paidAmount: paid,
+      paidAmount: goal.account_id ? paid : 0,
       nextTargetAmount: nextTarget,
       date: dateVal,
       note: `Pago ${goal.name}`,
@@ -275,10 +306,8 @@ function openStudyCycleModal(overlayRoot, { goal, savedInCdt, onSaved, setCloseO
 export async function renderMetasView(container, { openSettings, overlayRoot, setCloseOverlay }) {
   const [goals, accounts, plannedItems] = await Promise.all([getGoals(), getAccounts(), getPlannedItems()]);
   const accMap = new Map(accounts.map((a) => [a.id, a]));
-  const cdtAccounts = accounts.filter((a) => a.type === 'cdt');
   const reload = () => renderMetasView(container, { openSettings, overlayRoot, setCloseOverlay });
 
-  // Disponible mensual para ahorrar (Salario planeado - Gastos planeados)
   const plannedSalary = plannedItems
     .filter((p) => p.type === 'income')
     .reduce((s, p) => s + (Number(p.amount) || 0), 0);
@@ -291,32 +320,22 @@ export async function renderMetasView(container, { openSettings, overlayRoot, se
   const totalMonthlyPlannedSavings = enrichedGoals.reduce((s, item) => s + item.metrics.monthlySuggested, 0);
   const exceedsAvailable = totalMonthlyPlannedSavings > 0 && totalMonthlyPlannedSavings > availableToSave;
 
-  // Recordatorios de vencimiento real de cada CDT
-  const cdtRemindersHtml = cdtAccounts
-    .map((cdt) => {
-      if (!cdt.cdt_maturity_date) {
-        return `<div style="font-size:0.78rem;color:var(--text-secondary);padding:4px 0;"><strong>${cdt.name}:</strong> sin fecha de vencimiento (aún sin abrir · mínimo COP$500.000).</div>`;
-      }
-      const d = diffDaysISO(cdt.cdt_maturity_date);
-      const alert = d <= 0;
-      return `
-        <div style="font-size:0.79rem;padding:4px 0;color:${alert ? 'var(--danger)' : 'var(--text-secondary)'};font-weight:${alert ? '800' : '500'};">
-          <strong>${cdt.name}:</strong> ${d < 0 ? 'venció' : d === 0 ? 'vence HOY' : `vence en ${d} días`} (${formatFullDateISO(cdt.cdt_maturity_date)})
-        </div>
-      `;
-    })
-    .join('');
-
   const cardsHtml =
     enrichedGoals.length > 0
       ? enrichedGoals
           .map(({ goal: g, metrics: m }) => {
-            const bgSrc = GOAL_IMAGE_MAP[g.image_key] || GOAL_IMAGE_MAP.ahorro;
+            const bgSrc = GOAL_IMAGE_MAP[g.image_key] || GOAL_IMAGE_MAP[GOAL_TYPE_DEFAULT_IMG[g.goal_type]] || GOAL_IMAGE_MAP.ahorro;
             const badgeText = m.linkedAcc
               ? `${m.linkedAcc.name}${m.isStudy ? ` · Ciclo ${g.cycle_number || 1} (6m)` : ''}`
               : m.isStudy
                 ? `Cada 6 meses · Ciclo ${g.cycle_number || 1}`
-                : 'Meta personal';
+                : g.goal_type === 'apartamento'
+                  ? 'Apartamento'
+                  : g.goal_type === 'emergencias'
+                    ? 'Emergencias'
+                    : g.goal_type === 'empresa' || g.goal_type === 'negocio'
+                      ? 'Empresa'
+                      : 'Meta personal';
 
             return `
               <div style="margin-bottom:6px;">
@@ -384,7 +403,7 @@ export async function renderMetasView(container, { openSettings, overlayRoot, se
       : `
         <div class="card card--subtle" style="text-align:center;padding:24px 16px;">
           <div style="font-size:1rem;font-weight:800;margin-bottom:6px;">Todavía no tienes metas</div>
-          <div style="font-size:0.84rem;color:var(--text-secondary);">Crea tu <strong>Meta Negocio</strong> (vinculada a CDT Negocio) y tu <strong>Meta Estudio</strong> (cada 6 meses en CDT Estudio).</div>
+          <div style="font-size:0.84rem;color:var(--text-secondary);">Pulsa <strong>Añadir una meta</strong> para crear metas de Estudio, Empresa, Apartamento o Emergencias.</div>
         </div>
       `;
 
@@ -393,7 +412,7 @@ export async function renderMetasView(container, { openSettings, overlayRoot, se
       <div class="top-bar">
         <div class="top-bar__brand">
           <h1 class="top-bar__title">Metas</h1>
-          <span class="top-bar__subtitle">Vinculadas a CDT · Ahorro planeado</span>
+          <span class="top-bar__subtitle">Ahorro planeado</span>
         </div>
         <button class="avatar-btn" data-action="open-settings" aria-label="Abrir Ajustes">
           <img src="./assets/wolf-avatar.png" alt="Logo JFinanzas" />
@@ -402,7 +421,7 @@ export async function renderMetasView(container, { openSettings, overlayRoot, se
       </div>
 
       <div class="card">
-        <div class="kpi-pair" style="margin-bottom:8px;">
+        <div class="kpi-pair" style="margin-bottom:${exceedsAvailable ? '8px' : '0'};">
           <div class="kpi-box">
             <div class="kpi-box__label">Ahorro planeado metas</div>
             <div class="kpi-box__value" style="color:${exceedsAvailable ? 'var(--danger)' : 'var(--accent-text)'};">${formatCOP(totalMonthlyPlannedSavings)}/mes</div>
@@ -415,14 +434,9 @@ export async function renderMetasView(container, { openSettings, overlayRoot, se
 
         ${
           exceedsAvailable
-            ? `<div class="ob-warning-box" style="margin-bottom:8px;"><strong>Aviso:</strong> La suma de aportes sugeridos (${formatCOP(totalMonthlyPlannedSavings)}/mes) supera tu disponible para ahorrar (${formatCOP(availableToSave)}/mes) por <strong>${formatCOP(totalMonthlyPlannedSavings - availableToSave)}/mes</strong>.</div>`
-            : `<div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:6px;">Los aportes a CDT cuentan como <strong>ahorro planeado</strong>, no como gasto.</div>`
+            ? `<div class="ob-warning-box" style="margin-bottom:0;"><strong>Aviso:</strong> La suma de aportes sugeridos (${formatCOP(totalMonthlyPlannedSavings)}/mes) supera tu disponible para ahorrar (${formatCOP(availableToSave)}/mes).</div>`
+            : ''
         }
-
-        <div style="border-top:1px solid var(--border);padding-top:8px;">
-          <div style="font-size:0.74rem;font-weight:800;color:var(--text-muted);text-transform:uppercase;margin-bottom:2px;">Vencimientos reales de CDT (30 días)</div>
-          ${cdtRemindersHtml}
-        </div>
       </div>
 
       <div class="goals-stack">${cardsHtml}</div>

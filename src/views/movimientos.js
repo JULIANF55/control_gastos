@@ -520,10 +520,6 @@ function renderProximosSubTab(monthData) {
       : '';
 
   return `
-    <div class="card card--subtle" style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:12px;">
-      Si pagas o recibes alguno <strong>antes de su fecha</strong>, pulsa <strong>Marcar como pagado / recibido</strong>: quedará registrado en el día real (hoy por defecto) indicando para cuándo estaba programado, <strong>sin duplicar</strong>.
-    </div>
-
     ${overdueHtml}
 
     <div class="section-header">
@@ -582,68 +578,117 @@ function renderCalendarioSubTab(monthData) {
       </div>
       <div class="cal-grid">${cells}</div>
     </div>
-
-    <div class="card card--subtle" style="font-size:0.82rem;color:var(--text-secondary);">
-      <strong>Toca cualquier día</strong> para ver sus pagos, marcarlos o agregar un gasto/ingreso en esa fecha. Los días en rojo tienen pagos de hoy o vencidos sin marcar.
-    </div>
   `;
 }
 
-function renderPresupuestoSubTab(plannedItems, transactions, categories) {
+function renderPresupuestoSubTab(plannedItems, transactions, categories, accounts) {
   const catMap = new Map(categories.map((c) => [c.id, c]));
+  const accMap = new Map(accounts.map((a) => [a.id, a]));
 
-  const plannedIncome = plannedItems
-    .filter((p) => p.type === 'income')
-    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-
-  // Los rendimientos CDT se llevan aparte del salario
+  // 1. Ingresos recibidos: salario marcado como recibido + otros ingresos personales reportados (sin rendimientos CDT ni negocio)
   const realPersonalIncome = transactions
     .filter((t) => !t.is_business && t.type === 'income' && t.category_id !== 'cdt_yield')
     .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
 
-  const byCategory = new Map();
-  for (const p of plannedItems) {
-    if (p.type !== 'expense') continue;
-    const cat = catMap.get(p.category_id) || { id: p.category_id, name: p.name, color: '#64748B', icon: 'wallet' };
-    if (!byCategory.has(cat.id)) {
-      byCategory.set(cat.id, { id: cat.id, name: cat.name, color: cat.color, icon: cat.icon, planned: 0, spent: 0 });
-    }
-    byCategory.get(cat.id).planned += Number(p.amount) || 0;
+  // 2. Gastos totales personales del mes
+  const personalExpenseTxs = transactions.filter((t) => !t.is_business && t.type === 'expense');
+  const totalSpent = personalExpenseTxs.reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
+
+  // 3. Ahorro realizado: transferencias enviadas hacia cuentas CDT durante el mes
+  const realSavings = transactions
+    .filter((t) => !t.is_business && t.type === 'transfer' && accMap.get(t.to_account_id)?.type === 'cdt')
+    .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
+
+  // 4. Saldo disponible del mes
+  const availableBalance = realPersonalIncome - totalSpent - realSavings;
+
+  // Planeado vs Gastado: TODOS los gastos fijos individuales de "Salario y gastos planeados" SIN agrupar
+  const plannedExpenseItems = plannedItems.filter((p) => p.type === 'expense');
+  const spentByPlanId = new Map(plannedExpenseItems.map((p) => [p.id, 0]));
+  const plansByCategory = new Map();
+  for (const p of plannedExpenseItems) {
+    if (!plansByCategory.has(p.category_id)) plansByCategory.set(p.category_id, []);
+    plansByCategory.get(p.category_id).push(p);
   }
 
-  for (const tx of transactions) {
-    if (tx.is_business || tx.type !== 'expense') continue;
-    const cat = catMap.get(tx.category_id) || { id: 'other_expense', name: 'Otros gastos', color: '#64748B', icon: 'wallet' };
-    if (!byCategory.has(cat.id)) {
-      byCategory.set(cat.id, { id: cat.id, name: cat.name, color: cat.color, icon: cat.icon, planned: 0, spent: 0 });
+  let unallocatedSpent = 0;
+  for (const tx of personalExpenseTxs) {
+    const amt = Math.abs(Number(tx.amount) || 0);
+    if (tx.planned_item_id && spentByPlanId.has(tx.planned_item_id)) {
+      spentByPlanId.set(tx.planned_item_id, spentByPlanId.get(tx.planned_item_id) + amt);
+      continue;
     }
-    byCategory.get(cat.id).spent += Math.abs(Number(tx.amount) || 0);
+
+    const catPlans = plansByCategory.get(tx.category_id) || [];
+    if (catPlans.length === 1) {
+      const targetPlan = catPlans[0];
+      spentByPlanId.set(targetPlan.id, spentByPlanId.get(targetPlan.id) + amt);
+      continue;
+    }
+
+    if (catPlans.length > 1) {
+      const noteLower = String(tx.note || '').toLowerCase();
+      const matchedByName = catPlans.find((p) => noteLower && noteLower.includes(String(p.name || '').toLowerCase()));
+      const fallbackUndated = catPlans.find((p) => p.frequency === 'monthly' && !p.pay_day);
+      const chosen = matchedByName || fallbackUndated;
+      if (chosen) {
+        spentByPlanId.set(chosen.id, spentByPlanId.get(chosen.id) + amt);
+        continue;
+      }
+    }
+
+    unallocatedSpent += amt;
   }
 
-  const budgetRows = Array.from(byCategory.values()).filter((r) => r.planned > 0 || r.spent > 0);
-  const totalPlanned = budgetRows.reduce((s, r) => s + r.planned, 0);
-  const totalSpent = budgetRows.reduce((s, r) => s + r.spent, 0);
+  const individualRows = plannedExpenseItems.map((p) => {
+    const cat = catMap.get(p.category_id) || { color: '#64748B', icon: 'wallet' };
+    const freqLabel =
+      p.frequency === 'weekly'
+        ? 'Semanal'
+        : p.pay_day
+          ? `Día ${p.pay_day}`
+          : 'Sin fecha fija';
+    return {
+      id: p.id,
+      name: p.name,
+      subLabel: freqLabel,
+      color: cat.color,
+      icon: cat.icon,
+      planned: Math.max(0, Number(p.amount) || 0),
+      spent: spentByPlanId.get(p.id) || 0,
+    };
+  });
 
-  const effectiveIncome = Math.max(plannedIncome, realPersonalIncome);
-  const projectedExpense = budgetRows.reduce((s, r) => s + Math.max(r.planned, r.spent), 0);
-  const projectedFree = effectiveIncome - projectedExpense;
-  const plannedSavings = Math.max(0, effectiveIncome - totalPlanned);
-  const base = Math.max(1, effectiveIncome || totalPlanned || 1);
-  const savingsPct = effectiveIncome > 0 ? Math.max(0, Math.round((Math.max(0, projectedFree) / effectiveIncome) * 100)) : 0;
+  if (unallocatedSpent > 0) {
+    individualRows.push({
+      id: '__unplanned__',
+      name: 'Otros gastos no planeados',
+      subLabel: 'Registrados en el mes',
+      color: '#64748B',
+      icon: 'wallet',
+      planned: 0,
+      spent: unallocatedSpent,
+    });
+  }
+
+  const base = Math.max(1, realPersonalIncome || totalSpent + realSavings || 1);
+  const availPct =
+    realPersonalIncome > 0
+      ? Math.max(0, Math.min(100, Math.round((Math.max(0, availableBalance) / realPersonalIncome) * 100)))
+      : 0;
 
   const radius = 80;
   const C = 2 * Math.PI * radius;
-  const segments = [
-    ...budgetRows
-      .filter((r) => Math.max(r.planned, r.spent) > 0)
-      .map((r) => ({ name: r.name, icon: r.icon, color: r.color, value: Math.max(r.planned, r.spent) })),
-    ...(projectedFree > 0 ? [{ name: 'Ahorro', icon: 'sparkles', color: '#2E8B57', value: projectedFree }] : []),
+  const ringSegments = [
+    ...(totalSpent > 0 ? [{ name: 'Gastos', icon: 'wallet', color: '#DC6A26', value: totalSpent }] : []),
+    ...(realSavings > 0 ? [{ name: 'Ahorro', icon: 'landmark', color: '#1864EB', value: realSavings }] : []),
+    ...(availableBalance > 0 ? [{ name: 'Disponible', icon: 'sparkles', color: '#2E8B57', value: availableBalance }] : []),
   ];
 
   let offset = 0;
-  const circlesHtml = segments
+  const circlesHtml = ringSegments
     .map((seg) => {
-      const frac = seg.value / base;
+      const frac = Math.min(1, seg.value / base);
       const segLen = Math.max(0, frac * C - 3);
       const circle = `<circle cx="102" cy="102" r="${radius}" fill="none" stroke="${seg.color}" stroke-width="18" stroke-dasharray="${segLen} ${C}" stroke-dashoffset="${-offset}" stroke-linecap="butt" />`;
       offset += frac * C;
@@ -652,9 +697,9 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories) {
     .join('');
 
   let midAngleAcc = -Math.PI / 2;
-  const orbitHtml = segments
+  const orbitHtml = ringSegments
     .map((seg) => {
-      const frac = seg.value / base;
+      const frac = Math.min(1, seg.value / base);
       const midAngle = midAngleAcc + frac * Math.PI;
       midAngleAcc += frac * 2 * Math.PI;
       const orbitR = 112;
@@ -665,31 +710,33 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories) {
     .join('');
 
   const rowsHtml =
-    budgetRows.length > 0
-      ? budgetRows
-          .map((c) => {
-            const pct = c.planned > 0 ? Math.min(100, Math.round((c.spent / c.planned) * 100)) : 100;
-            const overBudget = c.planned > 0 && c.spent > c.planned;
+    individualRows.length > 0
+      ? individualRows
+          .map((item) => {
+            const pct = item.planned > 0 ? Math.min(100, Math.round((item.spent / item.planned) * 100)) : 100;
+            const overBudget = item.planned > 0 && item.spent > item.planned;
             return `
           <div class="progress-row">
             <div class="progress-row__top">
               <span class="progress-row__name">
-                <span class="cat-chip" style="background:${c.color};">${icon(c.icon, { size: 14 })}</span>
-                ${c.name}
-                ${c.id === 'transport' ? `<button type="button" class="day-group__badge day-group__badge--accent" data-open-moto-shortcut style="margin-left:4px;">Mi moto →</button>` : ''}
+                <span class="cat-chip" style="background:${item.color};">${icon(item.icon, { size: 14 })}</span>
+                <span>
+                  <span style="display:block;line-height:1.2;">${item.name}</span>
+                  <span style="font-size:0.7rem;font-weight:600;color:var(--text-muted);">${item.subLabel}</span>
+                </span>
               </span>
               <span style="font-variant-numeric:tabular-nums;font-size:0.8rem;color:${overBudget ? 'var(--danger)' : 'inherit'};">
-                <strong>${formatCOP(c.spent)}</strong> / ${formatCOP(c.planned)}
+                <strong>${formatCOP(item.spent)}</strong>${item.planned > 0 ? ` / ${formatCOP(item.planned)}` : ''}
               </span>
             </div>
             <div class="progress-bar">
-              <div class="progress-bar__fill" style="width:${pct}%;background:${overBudget ? 'var(--danger)' : c.color};"></div>
+              <div class="progress-bar__fill" style="width:${pct}%;background:${overBudget ? 'var(--danger)' : item.color};"></div>
             </div>
           </div>
         `;
           })
           .join('')
-      : `<div style="font-size:0.84rem;color:var(--text-secondary);">Aún no tienes gastos planeados ni registrados en este mes.</div>`;
+      : `<div style="font-size:0.84rem;color:var(--text-secondary);">Aún no tienes gastos fijos planeados. Agrégalos desde <strong>Ajustes → Salario y gastos planeados</strong>.</div>`;
 
   return `
     <div class="card">
@@ -700,31 +747,31 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories) {
         </svg>
         ${orbitHtml}
         <div class="budget-ring-center">
-          <span class="budget-ring-pct">${savingsPct}%</span>
-          <span class="budget-ring-label">proyección ahorro</span>
-          <span class="budget-ring-sub" style="color:${projectedFree < 0 ? 'var(--danger)' : 'var(--cat-income)'};">${formatCOP(projectedFree)}</span>
+          <span class="budget-ring-pct">${availPct}%</span>
+          <span class="budget-ring-label">saldo disponible</span>
+          <span class="budget-ring-sub" style="color:${availableBalance < 0 ? 'var(--danger)' : 'var(--cat-income)'};">${formatCOP(availableBalance)}</span>
         </div>
       </div>
 
       <div class="kpi-pair">
         <div class="kpi-box">
-          <div class="kpi-box__label">Planeado del mes</div>
-          <div class="kpi-box__value">${formatCOP(totalPlanned)}</div>
+          <div class="kpi-box__label">Ingresos recibidos</div>
+          <div class="kpi-box__value" style="color:var(--cat-income);">${formatCOP(realPersonalIncome)}</div>
         </div>
         <div class="kpi-box">
-          <div class="kpi-box__label">Gastado real</div>
-          <div class="kpi-box__value" style="color:var(--accent-text);">${formatCOP(totalSpent)}</div>
+          <div class="kpi-box__label">Gastos totales</div>
+          <div class="kpi-box__value" style="color:var(--danger);">${formatCOP(totalSpent)}</div>
         </div>
       </div>
 
       <div class="kpi-pair" style="margin-bottom:0;">
         <div class="kpi-box">
-          <div class="kpi-box__label">Ingresos recibidos</div>
-          <div class="kpi-box__value" style="color:var(--cat-income);">${formatCOP(realPersonalIncome)}</div>
+          <div class="kpi-box__label">Ahorro realizado</div>
+          <div class="kpi-box__value" style="color:var(--accent-text);">${formatCOP(realSavings)}</div>
         </div>
         <div class="kpi-box">
-          <div class="kpi-box__label">Ahorro planeado</div>
-          <div class="kpi-box__value">${formatCOP(plannedSavings)}</div>
+          <div class="kpi-box__label">Saldo disponible</div>
+          <div class="kpi-box__value" style="color:${availableBalance < 0 ? 'var(--danger)' : 'var(--cat-income)'};">${formatCOP(availableBalance)}</div>
         </div>
       </div>
     </div>
@@ -774,17 +821,19 @@ function openTxSheet(overlayRoot, {
     isExpense ? a.type !== 'cdt' : a.type !== 'credit_card' && a.type !== 'cdt'
   );
 
+  let isBusiness = Boolean(existingTx?.is_business);
   let amountVal = existingTx
     ? Math.abs(existingTx.amount)
     : pendingItem
       ? Math.abs(pendingItem.amount)
       : 0;
 
-  let selectedCatId =
-    existingTx?.category_id ||
-    pendingItem?.plannedItem?.category_id ||
-    filteredCats[0]?.id ||
-    (isExpense ? 'other_expense' : 'other_income');
+  let selectedCatId = isBusiness
+    ? '__julifor3d__'
+    : existingTx?.category_id ||
+      pendingItem?.plannedItem?.category_id ||
+      filteredCats[0]?.id ||
+      (isExpense ? 'other_expense' : 'other_income');
 
   let selectedAccId =
     existingTx?.account_id ||
@@ -819,9 +868,12 @@ function openTxSheet(overlayRoot, {
           ? 'Nuevo gasto'
           : 'Nuevo ingreso';
 
-  const catOptionsHtml = filteredCats
-    .map((c) => `<option value="${c.id}" ${c.id === selectedCatId ? 'selected' : ''}>${c.name}</option>`)
-    .join('');
+  const catOptionsHtml = [
+    ...filteredCats.map((c) => `<option value="${c.id}" ${c.id === selectedCatId ? 'selected' : ''}>${c.name}</option>`),
+    ...(mode !== 'settle'
+      ? [`<option value="__julifor3d__" ${selectedCatId === '__julifor3d__' ? 'selected' : ''}>JuliFor3D (Negocio 3D)</option>`]
+      : []),
+  ].join('');
 
   const accOptionsHtml = validAccounts
     .map((a) => {
@@ -869,6 +921,20 @@ function openTxSheet(overlayRoot, {
 
         ${scheduledInfoHtml}
         ${linkPendingHtml}
+
+        ${
+          mode !== 'settle'
+            ? `
+          <label class="tx-j3d-toggle">
+            <input id="tx-is-j3d" type="checkbox" ${isBusiness ? 'checked' : ''} />
+            <span>
+              <strong>JuliFor3D</strong>
+              <span class="tx-j3d-toggle__sub">Registrar en el negocio JuliFor3D (sin mezclar con presupuesto personal)</span>
+            </span>
+          </label>
+        `
+            : ''
+        }
 
         <div class="field">
           <label>Valor (COP$)</label>
@@ -921,16 +987,37 @@ function openTxSheet(overlayRoot, {
   const catSelect = overlayRoot.querySelector('#tx-category');
   const noteInput = overlayRoot.querySelector('#tx-note');
   const linkSelect = overlayRoot.querySelector('#tx-link-planned');
+  const j3dCheck = overlayRoot.querySelector('#tx-is-j3d');
 
   amtInput?.addEventListener('input', () => {
     amountVal = parseMoneyInput(amtInput.value);
     amtInput.value = amountVal > 0 ? formatNumberDots(amountVal) : '';
   });
 
+  // Sincronizar interruptor JuliFor3D con la categoría JuliFor3D
+  j3dCheck?.addEventListener('change', () => {
+    isBusiness = Boolean(j3dCheck.checked);
+    if (isBusiness) {
+      if (catSelect) catSelect.value = '__julifor3d__';
+      if (linkSelect) linkSelect.value = '';
+    } else if (catSelect && catSelect.value === '__julifor3d__') {
+      catSelect.value = filteredCats[0]?.id || (isExpense ? 'other_expense' : 'other_income');
+    }
+  });
+
+  catSelect?.addEventListener('change', () => {
+    const pickedJ3d = catSelect.value === '__julifor3d__';
+    isBusiness = pickedJ3d;
+    if (j3dCheck) j3dCheck.checked = pickedJ3d;
+    if (pickedJ3d && linkSelect) linkSelect.value = '';
+  });
+
   // Si en + Gasto / + Ingreso el usuario selecciona un pago programado, autocompletar categoría, valor y nota
   linkSelect?.addEventListener('change', () => {
     const picked = linkablePending.find((p) => p.id === linkSelect.value);
     if (!picked) return;
+    isBusiness = false;
+    if (j3dCheck) j3dCheck.checked = false;
     if (amtInput && !parseMoneyInput(amtInput.value)) {
       amountVal = Math.abs(picked.amount);
       amtInput.value = formatNumberDots(amountVal);
@@ -966,7 +1053,13 @@ function openTxSheet(overlayRoot, {
       amtInput?.focus();
       return;
     }
-    const catId = catSelect?.value || selectedCatId;
+    const rawCatId = catSelect?.value || selectedCatId;
+    const finalIsBusiness = mode !== 'settle' && (Boolean(j3dCheck?.checked) || rawCatId === '__julifor3d__');
+    const catId = finalIsBusiness
+      ? isExpense
+        ? 'j3d_supplies'
+        : 'j3d_sale'
+      : rawCatId;
     const accId = accSelect?.value || selectedAccId;
     const finalDate = overlayRoot.querySelector('#tx-date')?.value || getTodayISO();
     const finalNote = (noteInput?.value || '').trim();
@@ -984,6 +1077,7 @@ function openTxSheet(overlayRoot, {
         account_id: accId,
         date: finalDate,
         note: finalNote,
+        is_business: finalIsBusiness ? 1 : 0,
       });
       close();
       showToast('Movimiento actualizado');
@@ -992,11 +1086,13 @@ function openTxSheet(overlayRoot, {
     }
 
     const linkedPending =
-      mode === 'settle'
-        ? pendingItem
-        : linkSelect?.value
-          ? linkablePending.find((p) => p.id === linkSelect.value) || null
-          : null;
+      finalIsBusiness
+        ? null
+        : mode === 'settle'
+          ? pendingItem
+          : linkSelect?.value
+            ? linkablePending.find((p) => p.id === linkSelect.value) || null
+            : null;
 
     const res = await addTransaction({
       type,
@@ -1007,13 +1103,15 @@ function openTxSheet(overlayRoot, {
       planned_period: linkedPending?.plannedPeriod || null,
       scheduled_date: linkedPending?.isoDate || null,
       date: finalDate,
-      note: finalNote || linkedPending?.title || '',
-      is_business: 0,
+      note: finalNote || linkedPending?.title || (finalIsBusiness ? (isExpense ? 'Gasto JuliFor3D' : 'Venta JuliFor3D') : ''),
+      is_business: finalIsBusiness ? 1 : 0,
     });
 
     close();
     if (res.duplicate) {
       showToast('Este pago ya estaba marcado en este período');
+    } else if (finalIsBusiness) {
+      showToast(isExpense ? 'Gasto registrado en JuliFor3D' : 'Ingreso registrado en JuliFor3D');
     } else if (linkedPending) {
       showToast(isExpense ? 'Pagado y vinculado sin duplicar' : 'Ingreso recibido y vinculado sin duplicar');
     } else {
@@ -1170,7 +1268,7 @@ export async function renderMovimientosView(container, { openSettings, openMoto,
       : viewState.subTab === 'proximos'
         ? renderProximosSubTab(monthData)
         : viewState.subTab === 'presupuesto'
-          ? renderPresupuestoSubTab(plannedItems, transactions, categories)
+          ? renderPresupuestoSubTab(plannedItems, transactions, categories, accounts)
           : renderMovimientosSubTab(monthData);
 
   const upcomingCount = monthData.upcomingItems.length + monthData.undatedPlanned.length;

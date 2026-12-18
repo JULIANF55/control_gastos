@@ -9,14 +9,10 @@ import {
   isOnboardingCompleted,
   getPlannedItems,
   getAccounts,
-  getMotoOdometer,
-  getMotoLogs,
-  getMotoReminders,
-  getMotoDocs,
+  getNotes,
 } from './db/database.js';
 import { initTheme } from './state/theme.js';
 import { loadCustomLogosManifest } from './utils/logos.js';
-import { computeMotoStatus } from './utils/moto.js';
 import { syncAllAppNotifications } from './utils/notifications.js';
 import { icon } from './utils/icons.js';
 import { mountOnboarding } from './views/onboarding.js';
@@ -24,17 +20,17 @@ import { renderMovimientosView } from './views/movimientos.js';
 import { renderPatrimonioView } from './views/patrimonio.js';
 import { renderMetasView } from './views/metas.js';
 import { renderJulifor3DView } from './views/julifor3d.js';
-import { renderCalculadoraView } from './views/calculadora.js';
+import { renderNotasView } from './views/notas.js';
 import { openSettingsOverlay } from './views/ajustes.js';
 import { openMotoOverlay } from './views/moto.js';
 
-// Menú inferior exacto de 5 pestañas (Mi moto accede desde Ajustes y Transporte)
+// Menú inferior exacto de 5 pestañas: Cuentas · Metas · Movimientos (centro) · Julifor3D · Notas
 const TABS = [
-  { id: 'patrimonio', label: 'Patrimonio', icon: 'wallet' },
+  { id: 'patrimonio', label: 'Cuentas', icon: 'wallet' },
   { id: 'metas', label: 'Metas', icon: 'target' },
   { id: 'movimientos', label: 'Movimientos', icon: 'movements', center: true },
-  { id: 'julifor3d', label: 'Julifor3D', icon: 'box' },
-  { id: 'calculadora', label: 'Calculadora', icon: 'calculator' },
+  { id: 'julifor3d', label: 'JuliFor3D', icon: 'box' },
+  { id: 'notas', label: 'Notas', icon: 'note' },
 ];
 
 // Pantalla de inicio por defecto: Movimientos (centro)
@@ -52,21 +48,15 @@ function setCloseOverlay(fn) {
 
 async function resyncNotifications() {
   try {
-    const [plannedItems, accounts, odometer, motoLogs, motoReminders, motoDocs] = await Promise.all([
+    const [plannedItems, accounts, notes] = await Promise.all([
       getPlannedItems(),
       getAccounts(),
-      getMotoOdometer(),
-      getMotoLogs(),
-      getMotoReminders(),
-      getMotoDocs(),
+      getNotes(),
     ]);
-    const motoStatus = computeMotoStatus({ odometer, logs: motoLogs, reminders: motoReminders });
     return await syncAllAppNotifications({
       plannedItems,
       accounts,
-      odometer,
-      motoDocs,
-      computedMotoReminders: motoStatus.activeReminders,
+      notes,
     });
   } catch {
     return { scheduled: 0, granted: false };
@@ -95,9 +85,6 @@ function openSettings() {
     },
     onChanged: () => {
       renderActiveView();
-    },
-    onOpenMoto: () => {
-      openMoto();
     },
     resyncNotifications,
   });
@@ -142,8 +129,8 @@ async function renderActiveView() {
     case 'julifor3d':
       await renderJulifor3DView(viewContainer, ctx);
       break;
-    case 'calculadora':
-      await renderCalculadoraView(viewContainer, ctx);
+    case 'notas':
+      await renderNotasView(viewContainer, ctx);
       break;
     case 'movimientos':
     default:

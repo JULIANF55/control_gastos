@@ -31,6 +31,8 @@ function createEmptyWebStore() {
     moto_reminders: [],
     moto_docs: [],
     filaments: [],
+    note_groups: [],
+    notes: [],
   };
 }
 
@@ -77,133 +79,28 @@ async function seedDefaultCategoriesNative() {
   }
 }
 
-/**
- * Si un usuario actualiza desde Etapa 2/3 con el antiguo 'acc_cdt_bancolombia',
- * asegura automáticamente las dos cuentas CDT: "CDT Negocio" y "CDT Estudio"
- * sin perder ningún saldo ni dato previo.
- */
-async function ensureTwoCdtAccountsIfOnboarded() {
-  const completed = await getSettingRaw('onboarding_completed', '0');
-  if (completed !== '1') return;
-
-  const cdtNegocioDefault = {
-    id: 'acc_cdt_negocio',
-    name: 'CDT Negocio',
-    type: 'cdt',
-    balance: 0,
-    tag: 'CDT 30d',
-    color: '#0D8088',
-    gradient: 'linear-gradient(135deg, #094D5C 0%, #1496A6 100%)',
-    cdt_opened: 0,
-    cdt_term_months: 1,
-    cdt_rate: null,
-    cdt_maturity_date: null,
-    active: 1,
-    sort_order: 4,
-  };
-
-  const cdtEstudioDefault = {
-    id: 'acc_cdt_estudio',
-    name: 'CDT Estudio',
-    type: 'cdt',
-    balance: 0,
-    tag: 'CDT 30d',
-    color: '#1E60A8',
-    gradient: 'linear-gradient(135deg, #0D3B66 0%, #2563EB 100%)',
-    cdt_opened: 0,
-    cdt_term_months: 1,
-    cdt_rate: null,
-    cdt_maturity_date: null,
-    active: 1,
-    sort_order: 5,
-  };
-
-  if (!isNative) {
-    const legacy = webStore.accounts.find((a) => a.id === 'acc_cdt_bancolombia' && a.active !== 0);
-    const hasNeg = webStore.accounts.some((a) => a.id === 'acc_cdt_negocio' && a.active !== 0);
-    const hasEst = webStore.accounts.some((a) => a.id === 'acc_cdt_estudio' && a.active !== 0);
-
-    if (!hasNeg) {
-      const migrated = legacy
-        ? {
-            ...cdtNegocioDefault,
-            balance: Number(legacy.balance) || 0,
-            cdt_opened: legacy.cdt_opened || (Number(legacy.balance) > 0 ? 1 : 0),
-            cdt_rate: legacy.cdt_rate ?? null,
-            cdt_maturity_date: legacy.cdt_maturity_date || null,
-          }
-        : cdtNegocioDefault;
-      webStore.accounts.push(migrated);
+async function cleanupDefaultEmptyCdtsWebOnce() {
+  if (webStore.settings.cdt_cleanup_v6 === '1') return;
+  const legacyIds = new Set(['acc_cdt_negocio', 'acc_cdt_estudio', 'acc_cdt_bancolombia']);
+  const usedIds = new Set();
+  for (const tx of webStore.transactions || []) {
+    if (tx.account_id) usedIds.add(tx.account_id);
+    if (tx.to_account_id) usedIds.add(tx.to_account_id);
+  }
+  const deactivated = new Set();
+  for (const acc of webStore.accounts || []) {
+    if (acc.type === 'cdt' && legacyIds.has(acc.id) && Number(acc.balance || 0) === 0 && !usedIds.has(acc.id)) {
+      acc.active = 0;
+      deactivated.add(acc.id);
     }
-    if (!hasEst) {
-      webStore.accounts.push(cdtEstudioDefault);
+  }
+  if (deactivated.size > 0) {
+    for (const g of webStore.goals || []) {
+      if (g.account_id && deactivated.has(g.account_id)) g.account_id = null;
     }
-    if (legacy) {
-      legacy.active = 0;
-      for (const tx of webStore.transactions) {
-        if (tx.account_id === 'acc_cdt_bancolombia') tx.account_id = 'acc_cdt_negocio';
-        if (tx.to_account_id === 'acc_cdt_bancolombia') tx.to_account_id = 'acc_cdt_negocio';
-      }
-    }
-    saveWebStore();
-    return;
   }
-
-  const accRes = await db.query(`SELECT * FROM accounts`);
-  const allAccs = accRes.values || [];
-  const legacy = allAccs.find((a) => a.id === 'acc_cdt_bancolombia' && Number(a.active) !== 0);
-  const hasNeg = allAccs.some((a) => a.id === 'acc_cdt_negocio' && Number(a.active) !== 0);
-  const hasEst = allAccs.some((a) => a.id === 'acc_cdt_estudio' && Number(a.active) !== 0);
-
-  if (!hasNeg) {
-    const bal = legacy ? Math.round(Number(legacy.balance) || 0) : 0;
-    const opened = legacy ? (legacy.cdt_opened || (bal > 0 ? 1 : 0)) : 0;
-    await db.run(
-      `INSERT OR REPLACE INTO accounts (
-        id, name, type, balance, color, gradient, tag,
-        credit_limit, cut_day, pay_day,
-        cdt_opened, cdt_term_months, cdt_rate, cdt_maturity_date,
-        active, sort_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, 1, ?, ?, 1, 4)`,
-      [
-        cdtNegocioDefault.id,
-        cdtNegocioDefault.name,
-        cdtNegocioDefault.type,
-        bal,
-        cdtNegocioDefault.color,
-        cdtNegocioDefault.gradient,
-        cdtNegocioDefault.tag,
-        opened,
-        legacy?.cdt_rate ?? null,
-        legacy?.cdt_maturity_date || null,
-      ]
-    );
-  }
-
-  if (!hasEst) {
-    await db.run(
-      `INSERT OR REPLACE INTO accounts (
-        id, name, type, balance, color, gradient, tag,
-        credit_limit, cut_day, pay_day,
-        cdt_opened, cdt_term_months, cdt_rate, cdt_maturity_date,
-        active, sort_order
-      ) VALUES (?, ?, ?, 0, ?, ?, ?, 0, NULL, NULL, 0, 1, NULL, NULL, 1, 5)`,
-      [
-        cdtEstudioDefault.id,
-        cdtEstudioDefault.name,
-        cdtEstudioDefault.type,
-        cdtEstudioDefault.color,
-        cdtEstudioDefault.gradient,
-        cdtEstudioDefault.tag,
-      ]
-    );
-  }
-
-  if (legacy) {
-    await db.run(`UPDATE transactions SET account_id = 'acc_cdt_negocio' WHERE account_id = 'acc_cdt_bancolombia'`);
-    await db.run(`UPDATE transactions SET to_account_id = 'acc_cdt_negocio' WHERE to_account_id = 'acc_cdt_bancolombia'`);
-    await db.run(`UPDATE accounts SET active = 0 WHERE id = 'acc_cdt_bancolombia'`);
-  }
+  webStore.settings.cdt_cleanup_v6 = '1';
+  saveWebStore();
 }
 
 async function getSettingRaw(key, fallback = null) {
@@ -236,7 +133,6 @@ async function runNativeMigrations() {
   }
 
   await seedDefaultCategoriesNative();
-  await ensureTwoCdtAccountsIfOnboarded();
   await ensureDefaultWhiteFilament();
 }
 
@@ -248,7 +144,7 @@ export async function initDatabase() {
   if (!isNative) {
     loadWebStore();
     initialized = true;
-    await ensureTwoCdtAccountsIfOnboarded();
+    await cleanupDefaultEmptyCdtsWebOnce();
     await ensureDefaultWhiteFilament();
     return;
   }
@@ -407,6 +303,21 @@ export async function updateAccount(id, updates) {
     ]
   );
   return next;
+}
+
+export async function deleteAccount(id) {
+  await initDatabase();
+  if (!isNative) {
+    const acc = webStore.accounts.find((a) => a.id === id);
+    if (acc) acc.active = 0;
+    for (const g of webStore.goals || []) {
+      if (g.account_id === id) g.account_id = null;
+    }
+    saveWebStore();
+    return;
+  }
+  await db.run(`UPDATE accounts SET active = 0 WHERE id = ?`, [id]);
+  await db.run(`UPDATE goals SET account_id = NULL WHERE account_id = ?`, [id]);
 }
 
 export async function getPlannedItems() {
@@ -888,6 +799,7 @@ export async function updateTransaction(id, updates) {
     to_account_id: updates.to_account_id !== undefined ? updates.to_account_id : oldTx.to_account_id,
     date: updates.date ?? oldTx.date,
     note: updates.note !== undefined ? String(updates.note || '').trim() : oldTx.note,
+    is_business: updates.is_business !== undefined ? (updates.is_business ? 1 : 0) : oldTx.is_business ? 1 : 0,
   };
   if (nextTx.amount <= 0) throw new Error('El valor debe ser mayor a COP$0');
 
@@ -902,7 +814,7 @@ export async function updateTransaction(id, updates) {
 
   await db.run(
     `UPDATE transactions
-     SET type = ?, amount = ?, category_id = ?, account_id = ?, to_account_id = ?, date = ?, note = ?
+     SET type = ?, amount = ?, category_id = ?, account_id = ?, to_account_id = ?, date = ?, note = ?, is_business = ?
      WHERE id = ?`,
     [
       nextTx.type,
@@ -912,6 +824,7 @@ export async function updateTransaction(id, updates) {
       nextTx.to_account_id,
       nextTx.date,
       nextTx.note,
+      nextTx.is_business,
       id,
     ]
   );
@@ -1203,6 +1116,133 @@ export async function deleteFilament(id) {
     return;
   }
   await db.run(`DELETE FROM filaments WHERE id = ?`, [id]);
+}
+
+/* ==========================================================================
+   Notas agrupadas con recordatorios (SQLite v6)
+   ========================================================================== */
+export async function getNoteGroups() {
+  await initDatabase();
+  if (!isNative) {
+    return [...(webStore.note_groups || [])].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  }
+  const res = await db.query(`SELECT * FROM note_groups ORDER BY created_at ASC`);
+  return res.values || [];
+}
+
+export async function saveNoteGroup(group) {
+  await initDatabase();
+  const record = {
+    id: group.id || `ngrp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: String(group.name || '').trim(),
+    color: String(group.color || '#1864EB').trim(),
+    created_at: group.created_at || new Date().toISOString(),
+  };
+  if (!record.name) throw new Error('Ingresa un nombre para el grupo');
+
+  if (!isNative) {
+    if (!webStore.note_groups) webStore.note_groups = [];
+    const idx = webStore.note_groups.findIndex((g) => g.id === record.id);
+    if (idx >= 0) webStore.note_groups[idx] = record;
+    else webStore.note_groups.push(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO note_groups (id, name, color, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color`,
+    [record.id, record.name, record.color, record.created_at]
+  );
+  return record;
+}
+
+export async function deleteNoteGroup(id) {
+  await initDatabase();
+  if (!isNative) {
+    webStore.note_groups = (webStore.note_groups || []).filter((g) => g.id !== id);
+    for (const n of webStore.notes || []) {
+      if (n.group_id === id) n.group_id = null;
+    }
+    saveWebStore();
+    return;
+  }
+  await db.run(`UPDATE notes SET group_id = NULL WHERE group_id = ?`, [id]);
+  await db.run(`DELETE FROM note_groups WHERE id = ?`, [id]);
+}
+
+export async function getNotes() {
+  await initDatabase();
+  if (!isNative) {
+    return [...(webStore.notes || [])].sort((a, b) => {
+      if ((b.pinned ? 1 : 0) !== (a.pinned ? 1 : 0)) return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+      return String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || ''));
+    });
+  }
+  const res = await db.query(`SELECT * FROM notes ORDER BY pinned DESC, updated_at DESC`);
+  return res.values || [];
+}
+
+export async function saveNote(note) {
+  await initDatabase();
+  const nowIso = new Date().toISOString();
+  const record = {
+    id: note.id || `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: String(note.title || '').trim() || 'Nota sin título',
+    content: String(note.content || '').trim(),
+    group_id: note.group_id || null,
+    reminder_at: note.reminder_enabled && note.reminder_at ? String(note.reminder_at) : null,
+    reminder_enabled: note.reminder_enabled && note.reminder_at ? 1 : 0,
+    pinned: note.pinned ? 1 : 0,
+    created_at: note.created_at || nowIso,
+    updated_at: nowIso,
+  };
+
+  if (!isNative) {
+    if (!webStore.notes) webStore.notes = [];
+    const idx = webStore.notes.findIndex((n) => n.id === record.id);
+    if (idx >= 0) webStore.notes[idx] = record;
+    else webStore.notes.unshift(record);
+    saveWebStore();
+    return record;
+  }
+
+  await db.run(
+    `INSERT INTO notes (
+      id, title, content, group_id, reminder_at, reminder_enabled, pinned, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      title = excluded.title,
+      content = excluded.content,
+      group_id = excluded.group_id,
+      reminder_at = excluded.reminder_at,
+      reminder_enabled = excluded.reminder_enabled,
+      pinned = excluded.pinned,
+      updated_at = excluded.updated_at`,
+    [
+      record.id,
+      record.title,
+      record.content,
+      record.group_id,
+      record.reminder_at,
+      record.reminder_enabled,
+      record.pinned,
+      record.created_at,
+      record.updated_at,
+    ]
+  );
+  return record;
+}
+
+export async function deleteNote(id) {
+  await initDatabase();
+  if (!isNative) {
+    webStore.notes = (webStore.notes || []).filter((n) => n.id !== id);
+    saveWebStore();
+    return;
+  }
+  await db.run(`DELETE FROM notes WHERE id = ?`, [id]);
 }
 
 /* ==========================================================================
@@ -1529,7 +1569,7 @@ export async function exportFullBackup() {
   if (!isNative) {
     return {
       app: 'JFinanzas',
-      schemaVersion: 5,
+      schemaVersion: 6,
       exportedAt: new Date().toISOString(),
       calc3dPrefs,
       tables: {
@@ -1541,6 +1581,8 @@ export async function exportFullBackup() {
         goals: webStore.goals || [],
         products_3d: webStore.products_3d || [],
         filaments: webStore.filaments || [],
+        note_groups: webStore.note_groups || [],
+        notes: webStore.notes || [],
         print_quotes: webStore.print_quotes || [],
         reminders: webStore.reminders || [],
         moto_odometer: webStore.moto_odometer ? [webStore.moto_odometer] : [],
@@ -1558,7 +1600,7 @@ export async function exportFullBackup() {
 
   return {
     app: 'JFinanzas',
-    schemaVersion: 5,
+    schemaVersion: 6,
     exportedAt: new Date().toISOString(),
     calc3dPrefs,
     tables: {
@@ -1570,6 +1612,8 @@ export async function exportFullBackup() {
       goals: await queryAll('goals'),
       products_3d: await queryAll('products_3d'),
       filaments: await queryAll('filaments'),
+      note_groups: await queryAll('note_groups'),
+      notes: await queryAll('notes'),
       print_quotes: await queryAll('print_quotes'),
       reminders: await queryAll('reminders'),
       moto_odometer: await queryAll('moto_odometer'),
@@ -1600,6 +1644,8 @@ export async function importFullBackup(payload) {
     fresh.goals = Array.isArray(t.goals) ? t.goals : [];
     fresh.products_3d = Array.isArray(t.products_3d) ? t.products_3d : [];
     fresh.filaments = Array.isArray(t.filaments) ? t.filaments : [];
+    fresh.note_groups = Array.isArray(t.note_groups) ? t.note_groups : [];
+    fresh.notes = Array.isArray(t.notes) ? t.notes : [];
     fresh.print_quotes = Array.isArray(t.print_quotes) ? t.print_quotes : [];
     fresh.reminders = Array.isArray(t.reminders) ? t.reminders : [];
     fresh.moto_odometer = Array.isArray(t.moto_odometer) && t.moto_odometer[0] ? t.moto_odometer[0] : fresh.moto_odometer;
@@ -1610,7 +1656,7 @@ export async function importFullBackup(payload) {
     saveWebStore();
   } else {
     const clearOrder = [
-      'transactions', 'planned_items', 'goals', 'products_3d', 'filaments', 'print_quotes',
+      'transactions', 'planned_items', 'goals', 'products_3d', 'filaments', 'notes', 'note_groups', 'print_quotes',
       'reminders', 'moto_logs', 'moto_reminders', 'moto_docs', 'moto_odometer',
       'accounts', 'categories', 'settings',
     ];
@@ -1661,6 +1707,12 @@ export async function importFullBackup(payload) {
       ['id', 'name', 'material', 'color_hex', 'color_name', 'brand', 'price_per_kg', 'remaining_grams', 'created_at'],
       t.filaments
     );
+    await insertRows('note_groups', ['id', 'name', 'color', 'created_at'], t.note_groups);
+    await insertRows(
+      'notes',
+      ['id', 'title', 'content', 'group_id', 'reminder_at', 'reminder_enabled', 'pinned', 'created_at', 'updated_at'],
+      t.notes
+    );
     await insertRows(
       'print_quotes',
       ['id', 'mode', 'total_grams', 'price_per_kg', 'hours', 'minutes', 'watts', 'kwh_price', 'wear_per_hour', 'packaging', 'failure_pct', 'profit_pct', 'material_cost', 'total_cost', 'suggested_price', 'created_at'],
@@ -1679,7 +1731,6 @@ export async function importFullBackup(payload) {
       t.moto_reminders
     );
     await insertRows('moto_docs', ['doc_type', 'due_date', 'notes', 'updated_at'], t.moto_docs);
-    await ensureTwoCdtAccountsIfOnboarded();
     await ensureDefaultWhiteFilament();
   }
 
@@ -1711,6 +1762,8 @@ export async function wipeAllData() {
   await db.run(`DELETE FROM goals`);
   await db.run(`DELETE FROM products_3d`);
   await db.run(`DELETE FROM filaments`);
+  await db.run(`DELETE FROM notes`);
+  await db.run(`DELETE FROM note_groups`);
   await db.run(`DELETE FROM print_quotes`);
   await db.run(`DELETE FROM reminders`);
   await db.run(`DELETE FROM moto_logs`);

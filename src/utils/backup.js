@@ -78,8 +78,8 @@ export function summarizeBackup(data) {
     planned: (t.planned_items || []).length,
     transactions: (t.transactions || []).length,
     goals: (t.goals || []).length,
-    products3d: (t.products_3d || []).length,
-    motoLogs: (t.moto_logs || []).length,
+    filaments: (t.filaments || []).length,
+    notes: (t.notes || []).length,
   };
 }
 

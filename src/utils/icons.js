@@ -36,6 +36,11 @@ import {
   TrendingUp,
   Layers,
   Clock,
+  StickyNote,
+  Folder,
+  ChevronDown,
+  ChevronUp,
+  Pin,
 } from 'lucide';
 
 const ICONS = {
@@ -76,6 +81,11 @@ const ICONS = {
   trending: TrendingUp,
   layers: Layers,
   clock: Clock,
+  note: StickyNote,
+  folder: Folder,
+  'chevron-down': ChevronDown,
+  'chevron-up': ChevronUp,
+  pin: Pin,
 };
 
 /**
