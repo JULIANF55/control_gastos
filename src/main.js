@@ -71,7 +71,6 @@ function openMoto() {
     onChanged: () => {
       renderActiveView();
     },
-    resyncNotifications,
   });
 }
 
@@ -85,6 +84,9 @@ function openSettings() {
     },
     onChanged: () => {
       renderActiveView();
+    },
+    onOpenMoto: () => {
+      openMoto();
     },
     resyncNotifications,
   });

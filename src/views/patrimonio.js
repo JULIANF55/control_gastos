@@ -33,21 +33,17 @@ function getCdtMaturityStatus(acc) {
 
 function getAccountMeta(acc) {
   if (acc.type === 'credit_card') {
-    const cut = acc.cut_day || 15;
-    const pay = acc.pay_day || 30;
     const limit = Number(acc.credit_limit) || 0;
     const debt = Math.max(0, -(Number(acc.balance) || 0));
     const avail = Math.max(0, limit - debt);
-    return limit > 0
-      ? `Disp: ${formatCOP(avail)} · Corte ${cut} · Pago ${pay}`
-      : `Corte ${cut} · Pago ${pay} (resta)`;
+    return limit > 0 ? `Disp: ${formatCOP(avail)}` : '';
   }
   if (acc.type === 'cdt') {
     const mat = getCdtMaturityStatus(acc);
     const ratePart = acc.cdt_rate ? `${acc.cdt_rate}% E.A. · ` : '';
     return `${ratePart}${mat.text}`;
   }
-  return 'Cuenta real';
+  return '';
 }
 
 export function openCdtContributeModal(overlayRoot, { cdtAccount, accounts, onSaved, setCloseOverlay }) {
@@ -528,16 +524,6 @@ function openAccountDetailModal(overlayRoot, { acc, accounts, onSaved, setCloseO
             <span class="kpi-box__label">Deuda (total − disponible)</span>
             <strong id="edit-tc-debt" style="color:var(--danger);">${formatCOP(currentDebt)}</strong>
           </div>
-          <div class="field-grid">
-            <div class="field">
-              <label>Día de corte</label>
-              <input id="edit-tc-cut" class="input" type="number" min="1" max="31" value="${acc.cut_day || 15}" />
-            </div>
-            <div class="field">
-              <label>Día de pago</label>
-              <input id="edit-tc-pay" class="input" type="number" min="1" max="31" value="${acc.pay_day || 30}" />
-            </div>
-          </div>
         `
             : `
           <div class="field">
@@ -596,8 +582,6 @@ function openAccountDetailModal(overlayRoot, { acc, accounts, onSaved, setCloseO
         name,
         credit_limit: limit,
         balance: -Math.max(0, limit - avail),
-        cut_day: Math.min(31, Math.max(1, Number(overlayRoot.querySelector('#edit-tc-cut')?.value) || 15)),
-        pay_day: Math.min(31, Math.max(1, Number(overlayRoot.querySelector('#edit-tc-pay')?.value) || 30)),
       });
     } else {
       const bal = parseMoneyInput(overlayRoot.querySelector('#edit-acc-bal')?.value);
@@ -673,16 +657,6 @@ function openAddAccountModal(overlayRoot, { onSaved, setCloseOverlay }) {
             <div class="kpi-box" style="margin-bottom:10px;display:flex;justify-content:space-between;">
               <span class="kpi-box__label">Deuda (total − disponible)</span>
               <strong id="new-tc-debt" style="color:var(--danger);">COP$0</strong>
-            </div>
-            <div class="field-grid">
-              <div class="field">
-                <label>Día de corte</label>
-                <input id="new-tc-cut" class="input" type="number" min="1" max="31" value="15" />
-              </div>
-              <div class="field">
-                <label>Día de pago</label>
-                <input id="new-tc-pay" class="input" type="number" min="1" max="31" value="30" />
-              </div>
             </div>
           `
               : isCdt
@@ -767,8 +741,6 @@ function openAddAccountModal(overlayRoot, { onSaved, setCloseOverlay }) {
           type: 'credit_card',
           balance: -Math.max(0, limit - avail),
           credit_limit: limit,
-          cut_day: Math.min(31, Math.max(1, Number(overlayRoot.querySelector('#new-tc-cut')?.value) || 15)),
-          pay_day: Math.min(31, Math.max(1, Number(overlayRoot.querySelector('#new-tc-pay')?.value) || 30)),
           tag: 'Tarjeta',
           color: '#1B4FD8',
           gradient: 'linear-gradient(135deg, #0A2563 0%, #1B4FD8 75%, #E11D48 150%)',
@@ -833,6 +805,7 @@ export async function renderPatrimonioView(container, { openSettings, overlayRoo
       const bg = acc.gradient || 'linear-gradient(135deg, #1E293B 0%, #334155 100%)';
       const cdtAlert = acc.type === 'cdt' && getCdtMaturityStatus(acc).isAlert;
 
+      const metaText = getAccountMeta(acc);
       return `
         <button class="bank-card" style="background:${bg};text-align:left;${cdtAlert ? 'box-shadow:0 0 0 2.5px var(--danger);' : ''}" data-account="${acc.id}">
           <div class="bank-card__top">
@@ -841,7 +814,7 @@ export async function renderPatrimonioView(container, { openSettings, overlayRoo
           </div>
           <div>
             <div class="bank-card__balance">${formatCOP(acc.balance)}</div>
-            <div class="bank-card__meta">${getAccountMeta(acc)}</div>
+            ${metaText ? `<div class="bank-card__meta">${metaText}</div>` : ''}
           </div>
         </button>
       `;
@@ -853,7 +826,6 @@ export async function renderPatrimonioView(container, { openSettings, overlayRoo
       <div class="top-bar">
         <div class="top-bar__brand">
           <h1 class="top-bar__title">Cuentas</h1>
-          <span class="top-bar__subtitle">Solo cuentas reales · Tarjeta resta</span>
         </div>
         <button class="avatar-btn" data-action="open-settings" aria-label="Abrir Ajustes">
           <img src="./assets/wolf-avatar.png" alt="Logo JFinanzas" />
@@ -863,7 +835,7 @@ export async function renderPatrimonioView(container, { openSettings, overlayRoo
 
       <div class="hero-total hero-total--with-action">
         <div>
-          <div class="hero-total__label">Patrimonio total neto</div>
+          <div class="hero-total__label">Patrimonio total</div>
           <div class="hero-total__amount">${formatCOP(totalNet)}</div>
         </div>
         <button type="button" class="hero-transfer-btn" data-action="open-transfer">
@@ -874,11 +846,11 @@ export async function renderPatrimonioView(container, { openSettings, overlayRoo
 
       <div class="kpi-pair">
         <div class="kpi-box">
-          <div class="kpi-box__label">Disponible (sin CDT)</div>
+          <div class="kpi-box__label">Disponible</div>
           <div class="kpi-box__value" style="color:var(--cat-income);">${formatCOP(availableWithoutCdt)}</div>
         </div>
         <div class="kpi-box">
-          <div class="kpi-box__label">Inmovilizado en CDT</div>
+          <div class="kpi-box__label">CDT</div>
           <div class="kpi-box__value" style="color:var(--accent-text);">${formatCOP(cdtTotal)}</div>
         </div>
       </div>

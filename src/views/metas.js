@@ -11,7 +11,6 @@ import {
 import {
   getGoals,
   getAccounts,
-  getPlannedItems,
   upsertGoal,
   deleteGoal,
   completeStudySemesterCycle,
@@ -304,21 +303,20 @@ function openStudyCycleModal(overlayRoot, { goal, savedInCdt, onSaved, setCloseO
 }
 
 export async function renderMetasView(container, { openSettings, overlayRoot, setCloseOverlay }) {
-  const [goals, accounts, plannedItems] = await Promise.all([getGoals(), getAccounts(), getPlannedItems()]);
+  const [goals, accounts] = await Promise.all([getGoals(), getAccounts()]);
   const accMap = new Map(accounts.map((a) => [a.id, a]));
   const reload = () => renderMetasView(container, { openSettings, overlayRoot, setCloseOverlay });
 
-  const plannedSalary = plannedItems
-    .filter((p) => p.type === 'income')
-    .reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const plannedExpenses = plannedItems
-    .filter((p) => p.type === 'expense')
-    .reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const availableToSave = Math.max(0, plannedSalary - plannedExpenses);
-
   const enrichedGoals = goals.map((g) => ({ goal: g, metrics: computeGoalMetrics(g, accMap) }));
-  const totalMonthlyPlannedSavings = enrichedGoals.reduce((s, item) => s + item.metrics.monthlySuggested, 0);
-  const exceedsAvailable = totalMonthlyPlannedSavings > 0 && totalMonthlyPlannedSavings > availableToSave;
+  const countedCdtIds = new Set();
+  const totalSaved = enrichedGoals.reduce((sum, { goal: g, metrics: m }) => {
+    if (m.linkedAcc) {
+      if (countedCdtIds.has(m.linkedAcc.id)) return sum;
+      countedCdtIds.add(m.linkedAcc.id);
+      return sum + m.saved;
+    }
+    return sum + m.saved;
+  }, 0);
 
   const cardsHtml =
     enrichedGoals.length > 0
@@ -420,23 +418,9 @@ export async function renderMetasView(container, { openSettings, overlayRoot, se
         </button>
       </div>
 
-      <div class="card">
-        <div class="kpi-pair" style="margin-bottom:${exceedsAvailable ? '8px' : '0'};">
-          <div class="kpi-box">
-            <div class="kpi-box__label">Ahorro planeado metas</div>
-            <div class="kpi-box__value" style="color:${exceedsAvailable ? 'var(--danger)' : 'var(--accent-text)'};">${formatCOP(totalMonthlyPlannedSavings)}/mes</div>
-          </div>
-          <div class="kpi-box">
-            <div class="kpi-box__label">Disponible para ahorrar</div>
-            <div class="kpi-box__value" style="color:var(--cat-income);">${formatCOP(availableToSave)}/mes</div>
-          </div>
-        </div>
-
-        ${
-          exceedsAvailable
-            ? `<div class="ob-warning-box" style="margin-bottom:0;"><strong>Aviso:</strong> La suma de aportes sugeridos (${formatCOP(totalMonthlyPlannedSavings)}/mes) supera tu disponible para ahorrar (${formatCOP(availableToSave)}/mes).</div>`
-            : ''
-        }
+      <div class="hero-total" style="margin-bottom:14px;">
+        <div class="hero-total__label">Total ahorrado</div>
+        <div class="hero-total__amount" style="color:var(--cat-income);">${formatCOP(totalSaved)}</div>
       </div>
 
       <div class="goals-stack">${cardsHtml}</div>

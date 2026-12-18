@@ -487,7 +487,7 @@ function renderMovimientosSubTab(monthData) {
 }
 
 function renderProximosSubTab(monthData) {
-  const { upcomingItems, pendingDueOrOverdue, undatedPlanned } = monthData;
+  const { upcomingItems, pendingDueOrOverdue } = monthData;
   const overdueAlerts = pendingDueOrOverdue.filter((it) => it.overdue);
 
   const overdueHtml =
@@ -506,19 +506,6 @@ function renderProximosSubTab(monthData) {
     emptyText: `No quedan próximos pagos programados en ${getMonthShortLabel(viewState.year, viewState.month)}.`,
   });
 
-  const undatedHtml =
-    undatedPlanned.length > 0
-      ? `
-      <div class="section-header">
-        <h2 class="section-title">Planeados sin fecha fija</h2>
-        <span class="section-meta">${undatedPlanned.length} ítems</span>
-      </div>
-      <div class="tx-list">
-        ${undatedPlanned.map((it) => renderItemCard(it, viewState.month)).join('')}
-      </div>
-    `
-      : '';
-
   return `
     ${overdueHtml}
 
@@ -528,7 +515,6 @@ function renderProximosSubTab(monthData) {
     </div>
 
     ${upcomingHtml}
-    ${undatedHtml}
   `;
 }
 
@@ -599,8 +585,8 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories, account
     .filter((t) => !t.is_business && t.type === 'transfer' && accMap.get(t.to_account_id)?.type === 'cdt')
     .reduce((sum, t) => sum + Math.abs(Number(t.amount) || 0), 0);
 
-  // 4. Saldo disponible del mes
-  const availableBalance = realPersonalIncome - totalSpent - realSavings;
+  // 4. Saldo disponible: exactamente el mismo valor que Patrimonio total en Cuentas
+  const availableBalance = accounts.reduce((sum, a) => sum + (Number(a.balance) || 0), 0);
 
   // Planeado vs Gastado: TODOS los gastos fijos individuales de "Salario y gastos planeados" SIN agrupar
   const plannedExpenseItems = plannedItems.filter((p) => p.type === 'expense');
@@ -671,18 +657,21 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories, account
     });
   }
 
-  const base = Math.max(1, realPersonalIncome || totalSpent + realSavings || 1);
-  const availPct =
-    realPersonalIncome > 0
-      ? Math.max(0, Math.min(100, Math.round((Math.max(0, availableBalance) / realPersonalIncome) * 100)))
-      : 0;
+  // Círculo: en verde el Saldo disponible (= Patrimonio total) y lo demás repartido según el porcentaje de cada gasto del mes
+  const positiveAvail = Math.max(0, availableBalance);
+  const expenseSegments = individualRows
+    .filter((item) => item.spent > 0)
+    .map((item) => ({ name: item.name, icon: item.icon, color: item.color, value: item.spent }));
+
+  const ringTotal = positiveAvail + expenseSegments.reduce((s, seg) => s + seg.value, 0);
+  const base = Math.max(1, ringTotal);
+  const availPct = ringTotal > 0 ? Math.max(0, Math.min(100, Math.round((positiveAvail / ringTotal) * 100))) : 0;
 
   const radius = 80;
   const C = 2 * Math.PI * radius;
   const ringSegments = [
-    ...(totalSpent > 0 ? [{ name: 'Gastos', icon: 'wallet', color: '#DC6A26', value: totalSpent }] : []),
-    ...(realSavings > 0 ? [{ name: 'Ahorro', icon: 'landmark', color: '#1864EB', value: realSavings }] : []),
-    ...(availableBalance > 0 ? [{ name: 'Disponible', icon: 'sparkles', color: '#2E8B57', value: availableBalance }] : []),
+    ...(positiveAvail > 0 ? [{ name: 'Saldo disponible', icon: 'sparkles', color: '#2E8B57', value: positiveAvail }] : []),
+    ...expenseSegments,
   ];
 
   let offset = 0;
@@ -1271,7 +1260,7 @@ export async function renderMovimientosView(container, { openSettings, openMoto,
           ? renderPresupuestoSubTab(plannedItems, transactions, categories, accounts)
           : renderMovimientosSubTab(monthData);
 
-  const upcomingCount = monthData.upcomingItems.length + monthData.undatedPlanned.length;
+  const upcomingCount = monthData.upcomingItems.length;
   container.innerHTML = `<section class="screen">${renderTopHeader(upcomingCount)}${bodyHtml}</section>`;
 
   container.querySelector('[data-action="open-settings"]')?.addEventListener('click', openSettings);

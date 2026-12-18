@@ -23,7 +23,7 @@ import {
 import { DEFAULT_CALC_STATE, loadCalcState, saveCalcState } from '../utils/calc3d.js';
 import { showToast } from '../components/toast.js';
 
-export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChanged, resyncNotifications, initialSubScreen = 'main' }) {
+export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChanged, onOpenMoto, resyncNotifications, initialSubScreen = 'main' }) {
   let currentTheme = getSavedTheme();
   let currentAccent = getSavedAccent();
   let wipeStep = 0; // 0 = cerrado, 1 = primera confirmación, 2 = segunda confirmación
@@ -142,6 +142,17 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               ${icon('chevron-right', { size: 18 })}
             </button>
 
+            <button class="settings-row" data-open-moto>
+              <span class="settings-row__left">
+                <span class="settings-row__icon" style="color:#2B60C9;">${icon('bike', { size: 18 })}</span>
+                <span>
+                  <div class="settings-row__title">Mi moto</div>
+                  <div class="settings-row__desc">Bitácora de cambios por pieza y cuándo se hicieron</div>
+                </span>
+              </span>
+              ${icon('chevron-right', { size: 18 })}
+            </button>
+
             <button class="settings-row" data-open-calc3d>
               <span class="settings-row__left">
                 <span class="settings-row__icon">${icon('calculator', { size: 18 })}</span>
@@ -187,7 +198,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v1.2.0 · Cuentas, JuliFor3D y Notas con recordatorios<br />
+            JFinanzas v1.2.1 · Cuentas, Metas, JuliFor3D, Mi moto y Notas<br />
             Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36
           </div>
         </div>
@@ -199,6 +210,10 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
     overlayRoot.querySelector('[data-open-planned]')?.addEventListener('click', () => {
       subScreen = 'planned';
       render();
+    });
+    overlayRoot.querySelector('[data-open-moto]')?.addEventListener('click', () => {
+      close();
+      onOpenMoto?.();
     });
     overlayRoot.querySelector('[data-open-calc3d]')?.addEventListener('click', () => {
       subScreen = 'calc3d';
