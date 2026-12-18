@@ -10,6 +10,7 @@ import {
   getPlannedItems,
   getAccounts,
   getNotes,
+  getMotoDocs,
 } from './db/database.js';
 import { initTheme } from './state/theme.js';
 import { loadCustomLogosManifest } from './utils/logos.js';
@@ -48,15 +49,17 @@ function setCloseOverlay(fn) {
 
 async function resyncNotifications() {
   try {
-    const [plannedItems, accounts, notes] = await Promise.all([
+    const [plannedItems, accounts, notes, motoDocs] = await Promise.all([
       getPlannedItems(),
       getAccounts(),
       getNotes(),
+      getMotoDocs(),
     ]);
     return await syncAllAppNotifications({
       plannedItems,
       accounts,
       notes,
+      motoDocs,
     });
   } catch {
     return { scheduled: 0, granted: false };
@@ -71,6 +74,7 @@ function openMoto() {
     onChanged: () => {
       renderActiveView();
     },
+    resyncNotifications,
   });
 }
 

@@ -12,7 +12,12 @@ import {
 
 // Rangos determinísticos de IDs (evita colisiones y duplicados):
 // 10000-49999: Pagos planeados, salario y vencimientos de CDT
+// 70100-70399: Mi moto — SOAT y Tecnomecánica (30d, 7d y mismo día)
 // 80000-89999: Recordatorios de Notas
+const DOC_BASE_ID = {
+  soat: 70100,
+  tecnomecanica: 70200,
+};
 function hashKey(str, base, mod = 19000) {
   let h = 0;
   const s = String(str || '');
@@ -92,6 +97,7 @@ export async function syncAllAppNotifications({
   plannedItems = [],
   accounts = [],
   notes = [],
+  motoDocs = [],
 }) {
   if (!Capacitor.isNativePlatform()) return { scheduled: 0, granted: true };
   const granted = await ensureNotificationPermission();
@@ -213,7 +219,34 @@ export async function syncAllAppNotifications({
       }
     }
 
-    // 3. Recordatorios de Notas (fecha y hora exacta)
+    // 3. Mi moto — SOAT y Tecnomecánica (30 días antes, 7 días antes y el mismo día)
+    for (const doc of motoDocs || []) {
+      if (!doc.due_date) continue;
+      const baseId = DOC_BASE_ID[doc.doc_type] || 70300;
+      const label = doc.doc_type === 'soat' ? 'SOAT' : 'Tecnomecánica';
+      const dateFormatted = formatFullDateISO(doc.due_date);
+
+      const offsets = [
+        { daysBefore: 30, id: baseId + 1, title: `${label} vence en 30 días`, body: `Tu ${label} vence el ${dateFormatted}. Planea la renovación con tiempo.` },
+        { daysBefore: 7, id: baseId + 2, title: `${label} vence en 7 días`, body: `Faltan 7 días para el vencimiento de tu ${label} (${dateFormatted}).` },
+        { daysBefore: 0, id: baseId + 3, title: `${label} vence HOY`, body: `Hoy (${dateFormatted}) vence tu ${label}.` },
+      ];
+
+      for (const item of offsets) {
+        const targetIso = addDaysISO(doc.due_date, -item.daysBefore);
+        const at = makeLocalDateAt9AM(targetIso);
+        if (at) {
+          pushUnique({
+            id: item.id,
+            title: item.title,
+            body: item.body,
+            schedule: { at },
+          });
+        }
+      }
+    }
+
+    // 4. Recordatorios de Notas (fecha y hora exacta)
     for (const note of notes || []) {
       if (!note.reminder_enabled || !note.reminder_at) continue;
       const at = makeLocalDateTime(note.reminder_at);

@@ -147,7 +147,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
                 <span class="settings-row__icon" style="color:#2B60C9;">${icon('bike', { size: 18 })}</span>
                 <span>
                   <div class="settings-row__title">Mi moto</div>
-                  <div class="settings-row__desc">Bitácora de cambios por pieza y cuándo se hicieron</div>
+                  <div class="settings-row__desc">Cambios por pieza (con km), SOAT y tecnomecánica</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
@@ -198,7 +198,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v1.2.1 · Cuentas, Metas, JuliFor3D, Mi moto y Notas<br />
+            JFinanzas v1.2.2 · Mi moto (SOAT/Tecno y km) y Presupuesto ordenado<br />
             Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36
           </div>
         </div>
@@ -409,7 +409,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               </span>
             </div>
             <p style="font-size:0.81rem;color:var(--text-secondary);margin:0 0 12px;">
-              JFinanzas programa avisos locales 100% sin internet: <strong>día antes y mismo día</strong> para pagos, salario y vencimientos de CDT (ajustando días 29–31 al último día en meses cortos), además de tus <strong>recordatorios de Notas</strong>.
+              JFinanzas programa avisos locales 100% sin internet: <strong>día antes y mismo día</strong> para pagos, salario y vencimientos de CDT (ajustando días 29–31 al último día en meses cortos), <strong>SOAT y tecnomecánica</strong> (30 y 7 días antes) y tus <strong>recordatorios de Notas</strong>.
             </p>
             <div class="quick-actions" style="margin-bottom:8px;">
               <button class="btn btn--primary" id="notif-req-btn">${icon('bell', { size: 16 })} Activar / Reprogramar</button>

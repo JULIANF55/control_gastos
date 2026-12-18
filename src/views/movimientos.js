@@ -628,16 +628,33 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories, account
 
   const individualRows = plannedExpenseItems.map((p) => {
     const cat = catMap.get(p.category_id) || { color: '#64748B', icon: 'wallet' };
-    const freqLabel =
-      p.frequency === 'weekly'
-        ? 'Semanal'
-        : p.pay_day
-          ? `Día ${p.pay_day}`
-          : 'Sin fecha fija';
+    let sortGroup = 0; // 0 = con fecha, 1 = sin fecha fija (ej: gasolina), 2 = otros gastos no planeados
+    let sortDay = 999;
+    let freqLabel = 'Sin fecha fija';
+
+    if (p.frequency === 'weekly') {
+      const weekday = Number(p.weekday) || 1;
+      const dates = getWeekdayDatesInMonth(viewState.year, viewState.month, weekday);
+      sortGroup = 0;
+      sortDay = dates[0] || 1;
+      freqLabel = `Semanal (${getWeekdayLabel(weekday)})`;
+    } else if (p.pay_day !== null && p.pay_day !== undefined && p.pay_day !== '') {
+      const clamped = clampDayToMonth(viewState.year, viewState.month, Number(p.pay_day));
+      sortGroup = 0;
+      sortDay = clamped;
+      freqLabel = `Día ${clamped}`;
+    } else {
+      sortGroup = 1;
+      sortDay = 999;
+      freqLabel = 'Sin fecha fija';
+    }
+
     return {
       id: p.id,
       name: p.name,
       subLabel: freqLabel,
+      sortGroup,
+      sortDay,
       color: cat.color,
       icon: cat.icon,
       planned: Math.max(0, Number(p.amount) || 0),
@@ -645,11 +662,20 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories, account
     };
   });
 
+  // Ordenar por fecha ascendente (1 -> 31), dejando los sin fecha (ej: gasolina) al final
+  individualRows.sort((a, b) => {
+    if (a.sortGroup !== b.sortGroup) return a.sortGroup - b.sortGroup;
+    if (a.sortDay !== b.sortDay) return a.sortDay - b.sortDay;
+    return String(a.name || '').localeCompare(String(b.name || ''), 'es');
+  });
+
   if (unallocatedSpent > 0) {
     individualRows.push({
       id: '__unplanned__',
       name: 'Otros gastos no planeados',
       subLabel: 'Registrados en el mes',
+      sortGroup: 2,
+      sortDay: 1000,
       color: '#64748B',
       icon: 'wallet',
       planned: 0,
@@ -657,7 +683,7 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories, account
     });
   }
 
-  // Círculo: en verde el Saldo disponible (= Patrimonio total) y lo demás repartido según el porcentaje de cada gasto del mes
+  // Círculo: gastos a la derecha (en sentido horario desde las 12) y Disponible en verde a la IZQUIERDA
   const positiveAvail = Math.max(0, availableBalance);
   const expenseSegments = individualRows
     .filter((item) => item.spent > 0)
@@ -670,8 +696,8 @@ function renderPresupuestoSubTab(plannedItems, transactions, categories, account
   const radius = 80;
   const C = 2 * Math.PI * radius;
   const ringSegments = [
-    ...(positiveAvail > 0 ? [{ name: 'Saldo disponible', icon: 'sparkles', color: '#2E8B57', value: positiveAvail }] : []),
     ...expenseSegments,
+    ...(positiveAvail > 0 ? [{ name: 'Saldo disponible', icon: 'sparkles', color: '#2E8B57', value: positiveAvail }] : []),
   ];
 
   let offset = 0;
