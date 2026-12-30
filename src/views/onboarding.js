@@ -1,4 +1,5 @@
 import { icon } from '../utils/icons.js';
+import { IS_PUBLIC_WEB } from '../config/edition.js';
 import {
   formatCOP,
   formatNumberDots,
@@ -43,16 +44,25 @@ const WEEKDAYS = [
   { id: 7, short: 'Dom', name: 'Domingo' },
 ];
 
-const GOAL_IMAGES = [
-  { key: 'estudio', label: 'Estudio', src: './assets/goals/estudio.jpg' },
-  { key: 'empresa', label: 'Empresa', src: './assets/goals/empresa.jpg' },
-  { key: 'emergencias', label: 'Emergencias', src: './assets/goals/emergencias.jpg' },
-  { key: 'apartamento', label: 'Apartamento', src: './assets/goals/apartamento.jpg' },
-  { key: 'ahorro', label: 'Ahorro', src: './assets/goals/ahorro.jpg' },
-  { key: 'moto', label: 'Moto', src: './assets/goals/moto.jpg' },
-  { key: 'tech3d', label: '3D / Tech', src: './assets/goals/tech3d.jpg' },
-  { key: 'viaje', label: 'Viaje', src: './assets/goals/viaje.jpg' },
-];
+const GOAL_IMAGES = IS_PUBLIC_WEB
+  ? [
+      { key: 'estudio', label: 'Estudio', src: './assets/goals/estudio.jpg' },
+      { key: 'emergencias', label: 'Emergencias', src: './assets/goals/emergencias.jpg' },
+      { key: 'apartamento', label: 'Apartamento', src: './assets/goals/apartamento.jpg' },
+      { key: 'ahorro', label: 'Ahorro', src: './assets/goals/ahorro.jpg' },
+      { key: 'moto', label: 'Moto', src: './assets/goals/moto.jpg' },
+      { key: 'viaje', label: 'Viaje', src: './assets/goals/viaje.jpg' },
+    ]
+  : [
+      { key: 'estudio', label: 'Estudio', src: './assets/goals/estudio.jpg' },
+      { key: 'empresa', label: 'Empresa', src: './assets/goals/empresa.jpg' },
+      { key: 'emergencias', label: 'Emergencias', src: './assets/goals/emergencias.jpg' },
+      { key: 'apartamento', label: 'Apartamento', src: './assets/goals/apartamento.jpg' },
+      { key: 'ahorro', label: 'Ahorro', src: './assets/goals/ahorro.jpg' },
+      { key: 'moto', label: 'Moto', src: './assets/goals/moto.jpg' },
+      { key: 'tech3d', label: '3D / Tech', src: './assets/goals/tech3d.jpg' },
+      { key: 'viaje', label: 'Viaje', src: './assets/goals/viaje.jpg' },
+    ];
 
 const EXPENSE_STEPS_META = [
   { step: 1, key: 'salary', label: 'Salario', color: '#2E8B57', icon: 'banknote' },
@@ -100,11 +110,11 @@ function createInitialState() {
     tcAvailable: 0,
     tcCutDay: 15,
     tcPayDay: 30,
-    // Paso 9: Dos metas vinculadas a sus CDT (Negocio + Estudio cada 6 meses)
-    goalName: 'Meta Negocio',
+    // Paso 9: Metas de ahorro
+    goalName: IS_PUBLIC_WEB ? 'Meta de ahorro' : 'Meta Negocio',
     goalAmount: 0,
     goalMonths: 12,
-    goalImage: 'tech3d',
+    goalImage: IS_PUBLIC_WEB ? 'ahorro' : 'empresa',
     studyEnabled: true,
     studyName: 'Semestre Estudio',
     studyAmount: 0,
@@ -327,7 +337,9 @@ function buildProposals(st) {
       makePlan('relaxed', 'Relajado', '50% disponible', relaxedMonthly),
       makePlan('balanced', 'Equilibrado', '75% disponible', balancedMonthly),
       makePlan('intensive', 'Intensivo', '95% disponible', intensiveMonthly),
-      makePlan('julifor3d', 'Con ventas de Julifor3D', 'Equilibrado + 3D', j3dMonthly, { requiresEstimate: true }),
+      ...(!IS_PUBLIC_WEB
+        ? [makePlan('julifor3d', 'Con ventas de Julifor3D', 'Equilibrado + 3D', j3dMonthly, { requiresEstimate: true })]
+        : []),
     ],
   };
 }
@@ -612,7 +624,7 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     return `
       <div class="ob-step-anim">
         <h1 class="ob-title">Saldos iniciales</h1>
-        <p class="ob-subtitle">Solo cuentas reales. Tus metas se vincularán a CDT Negocio y CDT Estudio.</p>
+        <p class="ob-subtitle">${IS_PUBLIC_WEB ? 'Ingresa el saldo actual de tus cuentas para empezar.' : 'Solo cuentas reales. Tus metas se vincularán a tus CDT si los abres.'}</p>
 
         <div class="kpi-box" style="text-align:center;margin-bottom:12px;">
           <div class="kpi-box__label">Patrimonio inicial calculado</div>
@@ -640,7 +652,7 @@ export function mountOnboarding(hostEl, { onCompleted }) {
         <div class="card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
             <div>
-              <div style="font-weight:800;font-size:0.95rem;">CDT Negocio (30 días)</div>
+              <div style="font-weight:800;font-size:0.95rem;">${IS_PUBLIC_WEB ? 'CDT de ahorro (30 días)' : 'CDT Negocio (30 días)'}</div>
               <div style="font-size:0.74rem;color:var(--text-muted);">Inversión Virtual · Desde COP$500.000</div>
             </div>
             <button type="button" class="btn btn--soft btn--sm" data-toggle-cdt="neg">
@@ -845,12 +857,12 @@ export function mountOnboarding(hostEl, { onCompleted }) {
     return `
       <div class="ob-step-anim">
         <h1 class="ob-title">¿Cuánto quieres lograr ahorrar?</h1>
-        <p class="ob-subtitle">Puedes crear tus dos metas vinculadas a CDT Negocio y CDT Estudio</p>
+        <p class="ob-subtitle">${IS_PUBLIC_WEB ? 'Define tu meta principal de ahorro y opcionalmente tu meta de estudio.' : 'Puedes crear tus dos metas de ahorro.'}</p>
 
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <strong style="font-size:0.95rem;">1. Meta Negocio</strong>
-            <span class="day-group__badge day-group__badge--accent">CDT Negocio</span>
+            <strong style="font-size:0.95rem;">${IS_PUBLIC_WEB ? '1. Meta de ahorro' : '1. Meta Negocio'}</strong>
+            <span class="day-group__badge day-group__badge--accent">${IS_PUBLIC_WEB ? 'Ahorro' : 'Empresa'}</span>
           </div>
 
           <div style="text-align:center;">
@@ -897,7 +909,7 @@ export function mountOnboarding(hostEl, { onCompleted }) {
             </div>
           </div>
 
-          <div style="font-size:0.74rem;font-weight:700;color:var(--text-secondary);">Fondo de Meta Negocio</div>
+          <div style="font-size:0.74rem;font-weight:700;color:var(--text-secondary);">${IS_PUBLIC_WEB ? 'Imagen de la meta' : 'Fondo de Meta Negocio'}</div>
           <div class="goal-img-grid">${imgsHtml}</div>
         </div>
 
@@ -1421,16 +1433,16 @@ export function mountOnboarding(hostEl, { onCompleted }) {
       const negSaved = st.cdtNegOpened ? Math.round(st.cdtNegAmount || 0) : 0;
       const negMonthly = Math.ceil(Math.max(0, st.goalAmount - negSaved) / Math.max(1, st.goalMonths));
       goals.push({
-        id: 'goal_negocio',
-        name: (st.goalName || 'Meta Negocio').trim(),
+        id: IS_PUBLIC_WEB ? 'goal_ahorro' : 'goal_negocio',
+        name: (st.goalName || (IS_PUBLIC_WEB ? 'Meta de ahorro' : 'Meta Negocio')).trim(),
         target_amount: st.goalAmount,
         saved_amount: negSaved,
         target_date: addMonthsToDate(st.goalMonths).iso,
-        image_key: st.goalImage || 'empresa',
+        image_key: st.goalImage || (IS_PUBLIC_WEB ? 'ahorro' : 'empresa'),
         plan_type: chosen?.id || 'balanced',
         monthly_contribution: negMonthly,
         account_id: st.cdtNegOpened ? 'acc_cdt_negocio' : null,
-        goal_type: 'empresa',
+        goal_type: IS_PUBLIC_WEB ? 'general' : 'empresa',
         recurring_months: 0,
         cycle_number: 1,
       });

@@ -2,11 +2,15 @@ import { defineConfig } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
 
+const isPublicWeb = process.env.VITE_PUBLIC_WEB === 'true';
+const targetOutDir = isPublicWeb ? 'docs' : 'dist';
+
 /**
- * Copia automáticamente los logos que el usuario coloque en Referencias/logos/
- * hacia dist/logos/ y genera dist/logos/manifest.json para detección 100% offline.
+ * Copia automáticamente los logos locales hacia el outDir y,
+ * en la compilación web pública (docs/), elimina recursos del emprendimiento
+ * y agrega .nojekyll para GitHub Pages.
  */
-function customLogosPlugin() {
+function customBuildPlugin() {
   const logosSrcDirs = [
     path.resolve(process.cwd(), 'Referencias', 'logos'),
     path.resolve(process.cwd(), 'referencias', 'logos'),
@@ -31,21 +35,40 @@ function customLogosPlugin() {
   };
 
   return {
-    name: 'jfinanzas-custom-logos',
+    name: 'jfinanzas-build-plugin',
+    transformIndexHtml(html) {
+      let out = html.replace(/<!-- GH_PAGES_REDIRECT_START -->[\s\S]*?<!-- GH_PAGES_REDIRECT_END -->\s*/g, '');
+      if (isPublicWeb) {
+        out = out.replace(/<title>.*?<\/title>/, '<title>Control de Gastos · JFinanzas</title>');
+      }
+      return out;
+    },
     configureServer() {
       syncLogos(path.resolve(process.cwd(), 'public'));
     },
     closeBundle() {
-      syncLogos(path.resolve(process.cwd(), 'dist'));
+      const outPath = path.resolve(process.cwd(), targetOutDir);
+      syncLogos(outPath);
+
+      if (isPublicWeb) {
+        const removeIfExists = (rel) => {
+          const full = path.join(outPath, rel);
+          if (fs.existsSync(full)) fs.rmSync(full, { force: true });
+        };
+        removeIfExists('assets/julifor3d-logo.jpg');
+        removeIfExists('assets/goals/tech3d.jpg');
+        removeIfExists('assets/goals/empresa.jpg');
+        fs.writeFileSync(path.join(outPath, '.nojekyll'), '');
+      }
     },
   };
 }
 
 export default defineConfig({
   base: './',
-  plugins: [customLogosPlugin()],
+  plugins: [customBuildPlugin()],
   build: {
-    outDir: 'dist',
+    outDir: targetOutDir,
     emptyOutDir: true,
     assetsInlineLimit: 0,
   },

@@ -1,4 +1,5 @@
 import { icon } from '../utils/icons.js';
+import { IS_PUBLIC_WEB } from '../config/edition.js';
 import {
   formatCOP,
   formatNumberDots,
@@ -78,9 +79,15 @@ function openGoalEditorModal(overlayRoot, { goal = null, accounts, onSaved, setC
 
   const cdtAccounts = accounts.filter((a) => a.type === 'cdt');
   const isEdit = Boolean(goal?.id);
-  const gType = goal?.goal_type === 'negocio' ? 'empresa' : goal?.goal_type || 'empresa';
+  const gType =
+    goal?.goal_type === 'negocio'
+      ? IS_PUBLIC_WEB
+        ? 'general'
+        : 'empresa'
+      : goal?.goal_type || (IS_PUBLIC_WEB ? 'general' : 'empresa');
   const defaultDate = goal?.target_date || addMonthsToDate(gType === 'estudio' ? 6 : 12).iso;
-  const defaultImg = goal?.image_key || GOAL_TYPE_DEFAULT_IMG[gType] || 'empresa';
+  const rawImg = goal?.image_key || GOAL_TYPE_DEFAULT_IMG[gType] || (IS_PUBLIC_WEB ? 'ahorro' : 'empresa');
+  const defaultImg = IS_PUBLIC_WEB && (rawImg === 'tech3d' || rawImg === 'empresa') ? 'ahorro' : rawImg;
 
   overlayRoot.innerHTML = `
     <div class="sheet-backdrop" data-ge-close>
@@ -93,17 +100,17 @@ function openGoalEditorModal(overlayRoot, { goal = null, accounts, onSaved, setC
         <div class="field">
           <label>Tipo de meta</label>
           <select id="ge-type" class="input">
-            <option value="empresa" ${gType === 'empresa' ? 'selected' : ''}>Empresa / Negocio</option>
+            ${!IS_PUBLIC_WEB ? `<option value="empresa" ${gType === 'empresa' ? 'selected' : ''}>Empresa / Negocio</option>` : ''}
             <option value="estudio" ${gType === 'estudio' ? 'selected' : ''}>Estudio (se repite cada 6 meses)</option>
             <option value="apartamento" ${gType === 'apartamento' ? 'selected' : ''}>Apartamento</option>
             <option value="emergencias" ${gType === 'emergencias' ? 'selected' : ''}>Emergencias</option>
-            <option value="general" ${gType === 'general' ? 'selected' : ''}>Otra meta</option>
+            <option value="general" ${gType === 'general' ? 'selected' : ''}>${IS_PUBLIC_WEB ? 'Ahorro / Otra meta' : 'Otra meta'}</option>
           </select>
         </div>
 
         <div class="field">
           <label>Nombre</label>
-          <input id="ge-name" class="input" type="text" placeholder="Ej: Mi empresa, Semestre, Apartamento, Emergencias..." value="${(goal?.name || '').replace(/"/g, '&quot;')}" />
+          <input id="ge-name" class="input" type="text" placeholder="${IS_PUBLIC_WEB ? 'Ej: Semestre, Apartamento, Emergencias, Viaje...' : 'Ej: Mi empresa, Semestre, Apartamento, Emergencias...'}" value="${(goal?.name || '').replace(/"/g, '&quot;')}" />
         </div>
 
         <div class="field">
@@ -135,10 +142,10 @@ function openGoalEditorModal(overlayRoot, { goal = null, accounts, onSaved, setC
           <label>Imagen de fondo</label>
           <select id="ge-img" class="input">
             <option value="estudio" ${defaultImg === 'estudio' ? 'selected' : ''}>Estudio</option>
-            <option value="empresa" ${defaultImg === 'empresa' ? 'selected' : ''}>Empresa</option>
+            ${!IS_PUBLIC_WEB ? `<option value="empresa" ${defaultImg === 'empresa' ? 'selected' : ''}>Empresa</option>` : ''}
             <option value="emergencias" ${defaultImg === 'emergencias' ? 'selected' : ''}>Emergencias</option>
             <option value="apartamento" ${defaultImg === 'apartamento' ? 'selected' : ''}>Apartamento</option>
-            <option value="tech3d" ${defaultImg === 'tech3d' ? 'selected' : ''}>Impresora 3D</option>
+            ${!IS_PUBLIC_WEB ? `<option value="tech3d" ${defaultImg === 'tech3d' ? 'selected' : ''}>Impresora 3D</option>` : ''}
             <option value="ahorro" ${defaultImg === 'ahorro' ? 'selected' : ''}>Ahorro / Montañas</option>
             <option value="moto" ${defaultImg === 'moto' ? 'selected' : ''}>Moto</option>
             <option value="viaje" ${defaultImg === 'viaje' ? 'selected' : ''}>Viaje</option>
@@ -401,7 +408,7 @@ export async function renderMetasView(container, { openSettings, overlayRoot, se
       : `
         <div class="card card--subtle" style="text-align:center;padding:24px 16px;">
           <div style="font-size:1rem;font-weight:800;margin-bottom:6px;">Todavía no tienes metas</div>
-          <div style="font-size:0.84rem;color:var(--text-secondary);">Pulsa <strong>Añadir una meta</strong> para crear metas de Estudio, Empresa, Apartamento o Emergencias.</div>
+          <div style="font-size:0.84rem;color:var(--text-secondary);">Pulsa <strong>Añadir una meta</strong> para crear metas de ${IS_PUBLIC_WEB ? 'Estudio, Apartamento, Emergencias o Ahorro' : 'Estudio, Empresa, Apartamento o Emergencias'}.</div>
         </div>
       `;
 

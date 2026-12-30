@@ -1,4 +1,5 @@
 import { icon } from '../utils/icons.js';
+import { IS_PUBLIC_WEB } from '../config/edition.js';
 import { formatCOP, formatNumberDots, parseMoneyInput, getWeekdayLabel } from '../utils/format.js';
 import { ACCENT_OPTIONS, applyTheme, getSavedAccent, getSavedTheme, initTheme } from '../state/theme.js';
 import {
@@ -60,7 +61,11 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
             <h3 style="margin:0;font-size:1.05rem;">¿Borrar todos los datos?</h3>
           </div>
           <p style="font-size:0.86rem;color:var(--text-secondary);margin:0 0 16px;">
-            Esto eliminará salario, gastos planeados, cuentas, CDT, metas, movimientos de JuliFor3D, filamentos y notas, y volverá a la configuración inicial.
+            ${
+              IS_PUBLIC_WEB
+                ? 'Esto eliminará salario, gastos planeados, cuentas, CDT, metas, Mi moto y notas, y volverá a la configuración inicial.'
+                : 'Esto eliminará salario, gastos planeados, cuentas, CDT, metas, movimientos de JuliFor3D, filamentos y notas, y volverá a la configuración inicial.'
+            }
           </p>
           <div class="quick-actions" style="margin-bottom:0;">
             <button class="btn btn--soft" data-wipe-cancel>Cancelar</button>
@@ -153,6 +158,9 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               ${icon('chevron-right', { size: 18 })}
             </button>
 
+            ${
+              !IS_PUBLIC_WEB
+                ? `
             <button class="settings-row" data-open-calc3d>
               <span class="settings-row__left">
                 <span class="settings-row__icon">${icon('calculator', { size: 18 })}</span>
@@ -163,7 +171,13 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               </span>
               ${icon('chevron-right', { size: 18 })}
             </button>
+            `
+                : ''
+            }
 
+            ${
+              !IS_PUBLIC_WEB
+                ? `
             <button class="settings-row" data-open-notifs>
               <span class="settings-row__left">
                 <span class="settings-row__icon">${icon('bell', { size: 18 })}</span>
@@ -174,13 +188,20 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               </span>
               ${icon('chevron-right', { size: 18 })}
             </button>
+            `
+                : ''
+            }
 
             <button class="settings-row" data-open-backup>
               <span class="settings-row__left">
                 <span class="settings-row__icon">${icon('download', { size: 18 })}</span>
                 <span>
                   <div class="settings-row__title">Copia de seguridad (Exportar / Importar)</div>
-                  <div class="settings-row__desc">Respaldo completo offline (cuentas, metas, filamentos y notas)</div>
+                  <div class="settings-row__desc">${
+                    IS_PUBLIC_WEB
+                      ? 'Respaldo completo local en archivo JSON (cuentas, metas y notas)'
+                      : 'Respaldo completo offline (cuentas, metas, filamentos y notas)'
+                  }</div>
                 </span>
               </span>
               ${icon('chevron-right', { size: 18 })}
@@ -198,8 +219,11 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
           </div>
 
           <div style="text-align:center;font-size:0.76rem;color:var(--text-muted);padding:8px 0 12px;">
-            JFinanzas v1.2.2 · Mi moto (SOAT/Tecno y km) y Presupuesto ordenado<br />
-            Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36
+            ${
+              IS_PUBLIC_WEB
+                ? 'Control de gastos · JFinanzas Web · Finanzas personales<br />100% local en tu navegador (tus datos no salen de tu dispositivo)'
+                : `JFinanzas v1.2.2 · Mi moto (SOAT/Tecno y km) y Presupuesto ordenado<br />Base de datos: ${isUsingNativeSQLite() ? 'SQLite nativo activo' : 'Modo web local'} · Capacitor 8 · API 36`
+            }
           </div>
         </div>
       </div>
@@ -279,6 +303,11 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
   };
 
   const renderCalc3dParamsScreen = () => {
+    if (IS_PUBLIC_WEB) {
+      subScreen = 'main';
+      renderMain();
+      return;
+    }
     const st = loadCalcState();
 
     overlayRoot.innerHTML = `
@@ -473,7 +502,7 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
                 <div class="kpi-box" style="font-size:0.79rem;margin-bottom:14px;">
                   Cuentas: <strong>${s.accounts}</strong> · Planeados: <strong>${s.planned}</strong><br />
                   Movimientos: <strong>${s.transactions}</strong> · Metas: <strong>${s.goals}</strong><br />
-                  Filamentos: <strong>${s.filaments}</strong> · Notas: <strong>${s.notes}</strong>
+                  ${IS_PUBLIC_WEB ? `Notas: <strong>${s.notes}</strong>` : `Filamentos: <strong>${s.filaments}</strong> · Notas: <strong>${s.notes}</strong>`}
                 </div>
                 <div class="quick-actions" style="margin-bottom:0;">
                   <button class="btn btn--soft" data-imp-cancel>Cancelar</button>
@@ -501,7 +530,11 @@ export function openSettingsOverlay(overlayRoot, { onClose, onDataWiped, onChang
               <span class="section-meta">JSON offline</span>
             </div>
             <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 12px;">
-              Guarda una copia completa de tus cuentas, CDT, salario, gastos planeados, movimientos, metas, JuliFor3D, filamentos y Notas.
+              ${
+                IS_PUBLIC_WEB
+                  ? 'Guarda una copia completa de tus cuentas, CDT, salario, gastos planeados, movimientos, metas, Mi moto y Notas.'
+                  : 'Guarda una copia completa de tus cuentas, CDT, salario, gastos planeados, movimientos, metas, JuliFor3D, filamentos y Notas.'
+              }
             </p>
             <button class="btn btn--primary btn--block" id="bk-export-btn">
               ${icon('download', { size: 18 })} Exportar copia de seguridad

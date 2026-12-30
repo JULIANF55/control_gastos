@@ -16,23 +16,30 @@ import { initTheme } from './state/theme.js';
 import { loadCustomLogosManifest } from './utils/logos.js';
 import { syncAllAppNotifications } from './utils/notifications.js';
 import { icon } from './utils/icons.js';
+import { IS_PUBLIC_WEB } from './config/edition.js';
 import { mountOnboarding } from './views/onboarding.js';
 import { renderMovimientosView } from './views/movimientos.js';
 import { renderPatrimonioView } from './views/patrimonio.js';
 import { renderMetasView } from './views/metas.js';
-import { renderJulifor3DView } from './views/julifor3d.js';
 import { renderNotasView } from './views/notas.js';
 import { openSettingsOverlay } from './views/ajustes.js';
 import { openMotoOverlay } from './views/moto.js';
 
-// Menú inferior exacto de 5 pestañas: Cuentas · Metas · Movimientos (centro) · Julifor3D · Notas
-const TABS = [
-  { id: 'patrimonio', label: 'Cuentas', icon: 'wallet' },
-  { id: 'metas', label: 'Metas', icon: 'target' },
-  { id: 'movimientos', label: 'Movimientos', icon: 'movements', center: true },
-  { id: 'julifor3d', label: 'JuliFor3D', icon: 'box' },
-  { id: 'notas', label: 'Notas', icon: 'note' },
-];
+// Menú inferior: 5 pestañas en la app completa; 4 pestañas en la página web pública (sin emprendimiento)
+const TABS = IS_PUBLIC_WEB
+  ? [
+      { id: 'patrimonio', label: 'Cuentas', icon: 'wallet' },
+      { id: 'metas', label: 'Metas', icon: 'target' },
+      { id: 'movimientos', label: 'Movimientos', icon: 'movements', center: true },
+      { id: 'notas', label: 'Notas', icon: 'note' },
+    ]
+  : [
+      { id: 'patrimonio', label: 'Cuentas', icon: 'wallet' },
+      { id: 'metas', label: 'Metas', icon: 'target' },
+      { id: 'movimientos', label: 'Movimientos', icon: 'movements', center: true },
+      { id: 'julifor3d', label: 'JuliFor3D', icon: 'box' },
+      { id: 'notas', label: 'Notas', icon: 'note' },
+    ];
 
 // Pantalla de inicio por defecto: Movimientos (centro)
 let activeTab = 'movimientos';
@@ -98,6 +105,7 @@ function openSettings() {
 
 function renderBottomNav() {
   bottomNav.style.display = 'grid';
+  bottomNav.classList.toggle('bottom-nav--four', TABS.length === 4);
   bottomNav.innerHTML = TABS.map(
     (tab) => `
     <button
@@ -133,7 +141,12 @@ async function renderActiveView() {
       await renderMetasView(viewContainer, ctx);
       break;
     case 'julifor3d':
-      await renderJulifor3DView(viewContainer, ctx);
+      if (!IS_PUBLIC_WEB) {
+        const { renderJulifor3DView } = await import('./views/julifor3d.js');
+        await renderJulifor3DView(viewContainer, ctx);
+        break;
+      }
+      await renderMovimientosView(viewContainer, ctx);
       break;
     case 'notas':
       await renderNotasView(viewContainer, ctx);

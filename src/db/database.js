@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
 import { DEFAULT_CATEGORIES, MIGRATIONS } from './schema.js';
+import { IS_PUBLIC_WEB } from '../config/edition.js';
 import { addDaysISO, addMonthsToISO, getTodayISO } from '../utils/format.js';
 
 const DB_NAME = 'jfinanzas_db';
@@ -133,7 +134,7 @@ async function runNativeMigrations() {
   }
 
   await seedDefaultCategoriesNative();
-  await ensureDefaultWhiteFilament();
+  if (!IS_PUBLIC_WEB) await ensureDefaultWhiteFilament();
 }
 
 export async function initDatabase() {
@@ -145,7 +146,7 @@ export async function initDatabase() {
     loadWebStore();
     initialized = true;
     await cleanupDefaultEmptyCdtsWebOnce();
-    await ensureDefaultWhiteFilament();
+    if (!IS_PUBLIC_WEB) await ensureDefaultWhiteFilament();
     return;
   }
 

@@ -1,4 +1,5 @@
 import { icon } from '../utils/icons.js';
+import { IS_PUBLIC_WEB } from '../config/edition.js';
 import {
   formatCOP,
   formatNumberDots,
@@ -885,7 +886,7 @@ function openTxSheet(overlayRoot, {
 
   const catOptionsHtml = [
     ...filteredCats.map((c) => `<option value="${c.id}" ${c.id === selectedCatId ? 'selected' : ''}>${c.name}</option>`),
-    ...(mode !== 'settle'
+    ...(!IS_PUBLIC_WEB && mode !== 'settle'
       ? [`<option value="__julifor3d__" ${selectedCatId === '__julifor3d__' ? 'selected' : ''}>JuliFor3D (Negocio 3D)</option>`]
       : []),
   ].join('');
@@ -938,7 +939,7 @@ function openTxSheet(overlayRoot, {
         ${linkPendingHtml}
 
         ${
-          mode !== 'settle'
+          !IS_PUBLIC_WEB && mode !== 'settle'
             ? `
           <label class="tx-j3d-toggle">
             <input id="tx-is-j3d" type="checkbox" ${isBusiness ? 'checked' : ''} />
@@ -1069,7 +1070,7 @@ function openTxSheet(overlayRoot, {
       return;
     }
     const rawCatId = catSelect?.value || selectedCatId;
-    const finalIsBusiness = mode !== 'settle' && (Boolean(j3dCheck?.checked) || rawCatId === '__julifor3d__');
+    const finalIsBusiness = !IS_PUBLIC_WEB && mode !== 'settle' && (Boolean(j3dCheck?.checked) || rawCatId === '__julifor3d__');
     const catId = finalIsBusiness
       ? isExpense
         ? 'j3d_supplies'

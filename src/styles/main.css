@@ -1678,3 +1678,20 @@ button {
   background: var(--danger-bg);
   color: var(--danger);
 }
+
+/* Barra inferior de 4 pestañas (edición web pública sin emprendimiento) */
+.bottom-nav--four {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+/* Marco limpio en navegador de escritorio para GitHub Pages */
+@media (min-width: 560px) {
+  body {
+    background: var(--surface-2);
+  }
+  .app-shell {
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    box-shadow: var(--shadow-md);
+  }
+}

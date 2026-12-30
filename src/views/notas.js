@@ -1,4 +1,5 @@
 import { icon } from '../utils/icons.js';
+import { IS_PUBLIC_WEB } from '../config/edition.js';
 import { formatFullDateISO, getTodayISO } from '../utils/format.js';
 import {
   getNoteGroups,
@@ -88,7 +89,7 @@ function openGroupModal(overlayRoot, { group = null, onSaved, setCloseOverlay })
 
           <div class="field">
             <label>Nombre del grupo</label>
-            <input id="ng-name" class="input" type="text" placeholder="Ej: Personal, JuliFor3D, Compras, Pendientes..." value="${escapeHtml(draftName)}" />
+            <input id="ng-name" class="input" type="text" placeholder="${IS_PUBLIC_WEB ? 'Ej: Personal, Compras, Estudio, Pendientes...' : 'Ej: Personal, JuliFor3D, Compras, Pendientes...'}" value="${escapeHtml(draftName)}" />
           </div>
 
           <div style="font-size:0.78rem;font-weight:800;color:var(--text-secondary);margin-bottom:6px;">Color del grupo</div>
